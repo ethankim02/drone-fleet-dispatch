@@ -1,29 +1,32 @@
 PY ?= python
 
-.PHONY: install test quick benchmark hindsight sensitivity figures results app
+.PHONY: install test quick benchmark hindsight sensitivity figures dashboard-cache results app
 
-install:
-	$(PY) -m pip install -r requirements.txt && $(PY) -m pip install -e ".[dev]"
+install:        ## the pinned stack the results were produced with
+	$(PY) -m pip install -r requirements-dev.txt
 
 test:
 	$(PY) -m pytest -q
 
-quick:          ## 3-day smoke run of the benchmark (~3 min on 4 cores); writes results/quick.csv
+quick:          ## 3-day smoke run of the benchmark; writes results/quick.csv
 	$(PY) scripts/run_benchmark.py --seeds 3 --out results/quick.csv
 
-benchmark:      ## Monte Carlo, 30 days x 5 policies (~10 min on 4 cores)
+benchmark:      ## Monte Carlo, 30 days x 7 policies
 	$(PY) scripts/run_benchmark.py --seeds 30
 
-hindsight:      ## value of information + upper bound, 10 disruption-free days (~10 min)
+hindsight:      ## clean days: real-time policies vs a whole-day hindsight plan
 	$(PY) scripts/run_hindsight.py --seeds 10
 
-sensitivity:    ## 17 settings x 6 days x 3 policies (~45 min on 4 cores)
+sensitivity:    ## one parameter at a time, 6 days x 3 policies per setting
 	$(PY) scripts/run_sensitivity.py --seeds 6
 
 figures:
 	$(PY) scripts/make_figures.py
 
-results: benchmark hindsight sensitivity figures
+dashboard-cache: ## precompute the dashboard's default view
+	$(PY) scripts/precompute_dashboard.py
+
+results: benchmark hindsight sensitivity figures dashboard-cache
 
 app:
 	streamlit run app/streamlit_app.py

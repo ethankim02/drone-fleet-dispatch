@@ -90,19 +90,25 @@ class NearestNestPriority(PriorityGreedy):
         self.slack_min = slack_min
         self.name = "Priority + nearest nest"
 
+    def pick(self, sim: Simulator, r, t: float) -> str | None:
+        """Nest to launch r from right now, or None to keep it waiting."""
+        cands = sim.launchable_nests(r, t)
+        if not cands:
+            return None
+        home = [nid for nid in sim.nests if sim.can_meet(r, nid, t)]
+        nearest = min(home, key=lambda nid: sim.planned(r, nid, t).distance_m)
+        if nearest in cands:
+            return nearest
+        latest = r.deadline - sim.planned(r, nearest, t).delivery_offset_min(sim.scn.spec)
+        if latest - t <= self.slack_min:
+            return _best_nest(sim, r, t, cands)
+        return None
+
     def decide(self, sim: Simulator, t: float):
-        spec = sim.scn.spec
         for r in self.order(sim, t):
-            cands = sim.launchable_nests(r, t)
-            if not cands:
-                continue
-            home = [nid for nid in sim.nests if sim.can_meet(r, nid, t)]
-            nearest = min(home, key=lambda nid: sim.planned(r, nid, t).distance_m)
-            if nearest in cands:
-                return [(r.id, nearest)]
-            latest = r.deadline - sim.planned(r, nearest, t).delivery_offset_min(spec)
-            if latest - t <= self.slack_min:
-                return [(r.id, _best_nest(sim, r, t, cands))]
+            nest = self.pick(sim, r, t)
+            if nest:
+                return [(r.id, nest)]
         return []
 
 
@@ -131,16 +137,20 @@ class RollingCPSAT:
             self.dirty = True
 
     def _fixed(self, sim: Simulator, now: int) -> FixedBusy:
+        """Resources already committed at `now`. A sortie in the air is seen
+        the way the dispatcher sees it: as planned at takeoff (forecast wind,
+        no abort). Its true landing time, energy and abort only become known
+        at the `land` event, which triggers a re-plan."""
         spec = sim.scn.spec
         fb = FixedBusy()
+        expected_land = {rid: max(s.plan_land, now + 1) for rid, s in sim.in_flight.items()}
         for nid, ns in sim.nests.items():
-            flying = {(s.nest, s.drone): s for s in sim.in_flight.values()}
+            flying = {s.drone: s for s in sim.in_flight.values() if s.nest == nid}
             dr, pk, ch = [], [], []
             for i in range(len(ns.drone_free)):
                 until = max(ns.drone_free[i], ns.drone_down_until[i])
                 if math.isinf(until):
-                    s = flying.get((nid, i))
-                    until = s.land + (90 if s.aborted else spec.turnaround_min)
+                    until = expected_land[flying[i].req] + spec.turnaround_min
                 if until > now:
                     dr.append((now, math.ceil(until)))
             # Packs still in the air will need a charger when they land. Replay
@@ -150,7 +160,7 @@ class RollingCPSAT:
             for f in charger_free:
                 if f > now:
                     ch.append((now, math.ceil(f)))
-            landing = sorted((s.land, s.pack, s.energy_wh) for s in sim.in_flight.values() if s.nest == nid)
+            landing = sorted((expected_land[s.req], s.pack, s.plan_energy_wh) for s in flying.values())
             pack_back = {}
             for land, pack, wh in landing:
                 c = min(range(len(charger_free)), key=lambda j: charger_free[j])
@@ -205,16 +215,22 @@ class RollingCPSAT:
 
 class Planned:
     """Execute a precomputed plan {req: (nest, takeoff)} as closely as the
-    physical resources allow."""
+    physical resources allow. Requests the plan leaves out, or whose planned
+    sortie is more than `give_up_min` late because the resources are not
+    there, fall back to the Priority + nearest-nest rule, so one stale entry
+    cannot strand a request for the rest of the day."""
 
-    def __init__(self, plan: dict[int, tuple[str, int]], name: str = "Hindsight CP-SAT"):
+    def __init__(self, plan: dict[int, tuple[str, int]], name: str = "Hindsight CP-SAT", give_up_min: float = 15.0):
         self.plan = dict(plan)
         self.name = name
+        self.give_up = give_up_min
 
     def reset(self, sim):
         self.todo = dict(self.plan)
         for nest, tk in self.todo.values():
             sim.schedule_wakeup(tk)
+        self.fallback = NearestNestPriority()
+        self.fallback_used = 0
 
     def on_event(self, sim, t, kind, payload): ...
 
@@ -224,6 +240,15 @@ class Planned:
             if nest in sim.launchable_nests(sim.pending[rid], t):
                 del self.todo[rid]
                 return [(rid, nest)]
+            if t - tk > self.give_up:
+                del self.todo[rid]
         if due:
             sim.schedule_wakeup(t + 1.0)
+        for r in self.fallback.order(sim, t):
+            if r.id in self.todo:
+                continue
+            out = self.fallback.pick(sim, r, t)
+            if out:
+                self.fallback_used += 1
+                return [(r.id, out)]
         return []

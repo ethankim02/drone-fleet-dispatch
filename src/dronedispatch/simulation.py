@@ -69,6 +69,10 @@ class Sortie:
     aborted: bool = False
     wind_ms: float = 0.0
     distance_km: float = 0.0
+    # what the planner expected at takeoff (forecast wind + margin, no abort);
+    # dispatch policies may only read these while the sortie is in the air
+    plan_land: float = math.nan
+    plan_energy_wh: float = 0.0
 
 
 @dataclass
@@ -178,9 +182,11 @@ class Simulator:
             deliver = t + act.delivery_offset_min(spec)
             energy = act.energy_wh
 
+        expect = self.planned(r, nest_id, t)
         s = Sortie(rid, nest_id, d, p, r.priority.value, r.release, r.deadline, t, deliver, land,
                    energy_wh=energy, landing_soc=1 - energy / spec.battery_wh, aborted=aborted,
-                   wind_ms=wind.speed_ms, distance_km=act.distance_m / 1000)
+                   wind_ms=wind.speed_ms, distance_km=act.distance_m / 1000,
+                   plan_land=t + expect.sortie_minutes(spec), plan_energy_wh=expect.energy_wh)
         ns.drone_free[d] = math.inf
         ns.pack_ready[p] = math.inf
         del self.pending[rid]
@@ -275,6 +281,8 @@ class Simulator:
         elif kind == "charger_fault":
             nest_id, dur = payload
             ns = self.nests[nest_id]
+            # the fault takes the charger that frees up first; a pack already
+            # on it finishes its cycle (the fault is found when it is swapped)
             c = min(range(len(ns.charger_free)), key=lambda i: ns.charger_free[i])
             ns.charger_free[c] = max(ns.charger_free[c], self.t) + dur
             self.log(f"{nest_id} charger {c} offline for {dur} min", "fault")

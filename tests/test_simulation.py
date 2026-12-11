@@ -32,7 +32,8 @@ def test_units_are_never_double_booked(days):
     for res in results:
         drone, pack = defaultdict(list), defaultdict(list)
         for s in res.sorties:
-            drone[(s.nest, s.drone)].append((s.takeoff, s.land))
+            # a drone is busy from takeoff until its turnaround after landing
+            drone[(s.nest, s.drone)].append((s.takeoff, s.land + scn.spec.turnaround_min))
             pack[(s.nest, s.pack)].append((s.takeoff, s.charge_end))
         assert all(_no_overlap(v) for v in drone.values()), res.policy
         assert all(_no_overlap(v) for v in pack.values()), res.policy
@@ -168,3 +169,29 @@ def test_replans_reserve_chargers_for_packs_in_the_air(cfg):
     pol._fixed = checked
     simulate(scn, pol)
     assert seen and max(seen) > 0
+
+
+def test_planner_sees_sorties_in_the_air_only_as_planned(cfg):
+    """While a sortie is flying, the planner must not know whether it will
+    abort, when it will really land or how much energy it really used."""
+    scn = make_scenario(cfg, seed=2)
+    pol = RollingCPSAT(time_limit_s=0.3)
+    orig = pol._fixed
+    checks = []
+
+    def checked(sim, now):
+        fb = orig(sim, now)
+        flying = list(sim.in_flight.values())
+        if flying:
+            saved = [(s.aborted, s.land, s.energy_wh) for s in flying]
+            for s in flying:
+                s.aborted, s.land, s.energy_wh = not s.aborted, s.land + 37, s.energy_wh * 0.5
+            assert orig(sim, now) == fb
+            for s, (a, l, e) in zip(flying, saved):
+                s.aborted, s.land, s.energy_wh = a, l, e
+            checks.append(len(flying))
+        return fb
+
+    pol._fixed = checked
+    simulate(scn, pol)
+    assert checks

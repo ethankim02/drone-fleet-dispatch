@@ -9,7 +9,7 @@ Priority+Prot   Priority, but ROUTINE sorties may not take the last `protect`
 CP-SAT rolling  re-solve the CP-SAT model over open requests every few minutes
                 (and immediately on a STAT/URGENT arrival or a disruption),
                 then execute the plan; optional protection level
-Planned         replay a fixed plan, e.g. the clairvoyant optimum computed with
+Planned         replay a fixed plan, e.g. the whole-day hindsight plan computed with
                 the whole day's demand known in advance
 """
 from __future__ import annotations
@@ -207,7 +207,7 @@ class Planned:
     """Execute a precomputed plan {req: (nest, takeoff)} as closely as the
     physical resources allow."""
 
-    def __init__(self, plan: dict[int, tuple[str, int]], name: str = "Clairvoyant CP-SAT"):
+    def __init__(self, plan: dict[int, tuple[str, int]], name: str = "Hindsight CP-SAT"):
         self.plan = dict(plan)
         self.name = name
 

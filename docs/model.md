@@ -27,6 +27,14 @@ with ground speeds from the wind triangle, $v_g = \sqrt{v_a^2 - w_\perp^2} + w_\
 using the forecast wind plus a planning margin. $\rho$ is the landing reserve (20%).
 Options that violate this are never generated, which keeps the CP model small.
 
+The forecast changes by the hour, and the solver chooses the takeoff minute.
+So durations, energy and recharge time of an option are taken from the
+**worst forecast hour inside its takeoff window** $[e_o, \ell_o]$, and the
+window is cut before the first hour in which the sortie would be infeasible.
+Whatever takeoff the solver picks, the plan is never optimistic about the
+forecast. (Reality can still be worse than the forecast: the simulator flies
+the *actual* wind, and the 2 m/s planning margin exists for that gap.)
+
 ## Variables (per option $o = (r,n)$)
 
 * $x_o \in \{0,1\}$: option chosen
@@ -46,7 +54,11 @@ $$\textsf{Cumulative}(\{\text{drone}_o : o \in O_n\} \cup F^D_n,\ D_n),\quad
 \textsf{Cumulative}(\{\text{charger}_o\} \cup F^C_n,\ C_n) \qquad \forall n$$
 
 $F_n$ are fixed intervals for units already committed when re-planning (aircraft
-in the air, packs on chargers, a drone in inspection, a faulty charger).
+in the air, packs on chargers, a drone in inspection, a faulty charger). Packs
+still in the air will need a charger when they land, so the planner replays the
+nest's first-come-first-served charging for them and reserves that charger time
+too. Without it, a re-plan double-books chargers and the plan is optimistic
+about when packs come back.
 
 **Why cumulative is exact here.** Drones (and packs, and chargers) at a nest are
 identical and every sortie returns to its own nest. For unit-demand intervals,
@@ -78,6 +90,14 @@ and therefore the reported gap, meaningful.
 **Bound.** CP-SAT's own bound for cumulative scheduling is weak, so the code
 also reports a capacity-free bound (every request served from its best nest at
 its earliest takeoff) and uses the tighter of the two for the optimality gap.
+Read that gap with care: the serving bonus $M$ makes up most of the objective,
+so a small relative gap can hide a large gap on the waiting-time term.
+
+For the value-of-information experiment the model is also solved with the
+objective $\max \sum_o w_r x_o$ alone. Its proven bound divided by
+$\sum_r w_r$ is an **upper bound on priority-weighted service** for the
+planning model (integer minutes, worst-hour wind per window), which is the
+honest yardstick for "how far from optimal is real-time dispatch".
 
 ## Rolling horizon
 
@@ -86,5 +106,11 @@ STAT or URGENT request arrives, and after any disruption (abort, storm lifted,
 charger fault, drone back from inspection). Only sorties whose takeoff time has
 come are executed; everything else is re-planned with the newest information.
 The previous plan is passed as a solution hint, which keeps consecutive plans
-stable and makes CP-SAT start from a good incumbent. Each re-solve is capped at
-0.5 s.
+stable and makes CP-SAT start from a good incumbent. Each re-solve gets a
+budget of 0.5 units of CP-SAT *deterministic* time (about 0.1-0.3 s of wall
+time on one core) rather than a wall-clock limit, so every run is reproducible
+bit for bit on any machine.
+
+The planner never reads the weather-hold schedule. Decisions are only taken
+outside holds; when a hold lifts, that event triggers a fresh plan. A test
+checks that the first plan of a day is identical with and without the storm.

@@ -105,6 +105,15 @@ class PlanResult:
         return max(0.0, (self.best_bound - self.objective) / self.best_bound)
 
 
+def _max_overlap(intervals: list[tuple[int, int]]) -> int:
+    ev = sorted([(a, 1) for a, b in intervals if b > a] + [(b, -1) for a, b in intervals if b > a])
+    cur = best = 0
+    for _, d in ev:
+        cur += d
+        best = max(best, cur)
+    return best
+
+
 def capacity_free_bound(options: list[Option]) -> float:
     """Upper bound with unlimited drones, packs and chargers: every request is
     served from its best nest at its earliest takeoff. Often much tighter than
@@ -122,20 +131,41 @@ def planning_wind(scn: Scenario, t: float) -> Wind:
     return Wind(f.speed_ms + scn.wind_margin_ms, f.to_deg)
 
 
+def _window_plan(scn: Scenario, n, site, payload_kg: float, es: int, last: int):
+    """Worst case, over every forecast hour the takeoff could fall in, of the
+    sortie planned with the planning wind. Returns (plan, cutoff): the plan
+    with the longest delivery offset and the last takeoff minute before the
+    first hour in which the sortie would be infeasible."""
+    spec = scn.spec
+    worst, cutoff = None, last
+    hours = [es] + [h * 60 for h in range(es // 60 + 1, last // 60 + 1)]
+    for t in hours:
+        p = plan_sortie(n.latlon, site.latlon, payload_kg, planning_wind(scn, t), spec)
+        if not p.feasible:
+            cutoff = t - 1
+            break
+        if worst is None or p.delivery_offset_min(spec) > worst.delivery_offset_min(spec):
+            worst = p
+    return worst, cutoff
+
+
 def build_options(scn: Scenario, requests: list[Request] | tuple[Request, ...], now: int = 0) -> list[Option]:
+    """One option per (request, nest). Wind changes by the hour, so durations
+    and energy are taken from the worst forecast hour inside the option's
+    takeoff window; whatever takeoff the solver picks, the plan is never
+    optimistic about the forecast."""
     spec = scn.spec
     opts: list[Option] = []
     for r in requests:
         site = scn.site(r.site_id)
         es = max(r.release, now)
-        wind = planning_wind(scn, es)
         for n in scn.nests:
-            p = plan_sortie(n.latlon, site.latlon, r.payload_kg, wind, spec)
-            if not p.feasible:
+            p, cutoff = _window_plan(scn, n, site, r.payload_kg, es, min(r.deadline, scn.horizon - 1))
+            if p is None:
                 continue
             deliver = math.ceil(p.delivery_offset_min(spec))
             # meet the deadline, and take off before operations close
-            ls = min(r.deadline - deliver, scn.horizon - 1)
+            ls = min(r.deadline - deliver, scn.horizon - 1, cutoff)
             if ls < es:
                 continue
             opts.append(Option(
@@ -163,12 +193,19 @@ def solve(
     hint: dict[int, tuple[str, int]] | None = None,
     seed: int = 0,
     protect: int = 0,
+    objective: str = "service_then_wait",
 ) -> PlanResult:
     """Solve the dispatch model over `options`.
 
     capacity: optional per-nest override {nest: {"drones": k, ...}}; defaults
     to the scenario fleet. fixed: already-committed busy intervals.
     hint: {req: (nest, takeoff)} warm start, e.g. from a greedy policy.
+    time_limit_s: CP-SAT *deterministic* time budget (roughly seconds on one
+    core), so a run gives the same plan on any machine; a wall-clock cap of
+    10x is kept only as a safety net.
+    objective: "service_then_wait" (default) or "service", which maximises
+    weighted on-time deliveries only; its bound / total weight is then an
+    upper bound on weighted service for the planning model.
     protect: protection level. ROUTINE sorties may never hold more than
     (capacity - protect) drones or packs at a nest, so `protect` units stay
     available for STAT/URGENT demand that has not arrived yet (the same idea
@@ -222,7 +259,10 @@ def solve(
             fx_ivs = fixed_ivs(fx, f"fx_{name}_{n.id}")
             all_iv = ivs + fx_ivs
             if all_iv:
-                m.AddCumulative(all_iv, [1] * len(all_iv), max(cap[name], 0))
+                # committed work is a fact, not a choice: if rounding or an
+                # outage leaves it above nominal capacity, plan around it
+                # instead of declaring the whole model infeasible
+                m.AddCumulative(all_iv, [1] * len(all_iv), max(cap[name], _max_overlap(fx), 0))
             routine = {"drones": routine_drone, "packs": routine_pack}.get(name, {}).get(n.id, [])
             if protect > 0 and routine:
                 lim = max(cap[name] - protect, 0)
@@ -242,6 +282,9 @@ def solve(
         delay = m.NewIntVar(0, o.ls - o.es, f"delay_{k}")
         m.Add(delay == start[k] - o.es).OnlyEnforceIf(x[k])
         m.Add(delay == 0).OnlyEnforceIf(x[k].Not())
+        if objective == "service":
+            terms.append(o.weight * x[k])
+            continue
         fixed_wait = (o.es - o.release) + o.deliver
         terms.append(o.weight * (SERVE_BONUS - fixed_wait) * x[k])
         terms.append(-o.weight * delay)
@@ -256,8 +299,11 @@ def solve(
                 m.AddHint(start[k], h[1])
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = time_limit_s
+    solver.parameters.max_deterministic_time = time_limit_s
+    solver.parameters.max_time_in_seconds = 10 * time_limit_s
     solver.parameters.num_workers = workers
+    # parallel search is only reproducible when the workers are interleaved
+    solver.parameters.interleave_search = workers > 1
     solver.parameters.random_seed = seed
     status = solver.Solve(m)
 
@@ -271,8 +317,9 @@ def solve(
         obj, bnd = solver.ObjectiveValue(), solver.BestObjectiveBound()
     else:
         obj, bnd = float("nan"), float("nan")
-    return PlanResult(out, solver.StatusName(status), obj, bnd, time.perf_counter() - t0, len(options),
-                      capacity_free_bound(options))
+    relaxed = (float(sum({o.req: o.weight for o in options}.values())) if objective == "service"
+               else capacity_free_bound(options))
+    return PlanResult(out, solver.StatusName(status), obj, bnd, time.perf_counter() - t0, len(options), relaxed)
 
 
 def assign_units(intervals: list[tuple[int, int, object]], capacity: int) -> dict[object, int]:

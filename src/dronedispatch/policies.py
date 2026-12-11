@@ -2,6 +2,8 @@
 
 FIFO            first come, first served; nearest nest that can launch now
 Priority        highest clinical priority first, earliest deadline within a class
+Nearest nest    Priority, but fly from the nearest nest unless waiting for it
+                would miss the deadline (ablation for the optimizer's gain)
 Priority+Prot   Priority, but ROUTINE sorties may not take the last `protect`
                 drones/packs at a nest unless the request is about to expire
 CP-SAT rolling  re-solve the CP-SAT model over open requests every few minutes
@@ -77,6 +79,33 @@ class PriorityGreedy(_Greedy):
         return sorted(sim.pending.values(), key=lambda r: (-r.weight, r.deadline, r.id))
 
 
+class NearestNestPriority(PriorityGreedy):
+    """Ablation baseline: the Priority rule, but a request is only flown from
+    its nearest nest. It waits for that nest's drone or pack unless waiting
+    any longer would miss the deadline, and only then borrows another nest.
+    Tests how much of the optimizer's gain is just "don't fly from far away"."""
+
+    def __init__(self, slack_min: float = 5.0):
+        super().__init__()
+        self.slack_min = slack_min
+        self.name = "Priority + nearest nest"
+
+    def decide(self, sim: Simulator, t: float):
+        spec = sim.scn.spec
+        for r in self.order(sim, t):
+            cands = sim.launchable_nests(r, t)
+            if not cands:
+                continue
+            home = [nid for nid in sim.nests if sim.can_meet(r, nid, t)]
+            nearest = min(home, key=lambda nid: sim.planned(r, nid, t).distance_m)
+            if nearest in cands:
+                return [(r.id, nearest)]
+            latest = r.deadline - sim.planned(r, nearest, t).delivery_offset_min(spec)
+            if latest - t <= self.slack_min:
+                return [(r.id, _best_nest(sim, r, t, cands))]
+        return []
+
+
 class RollingCPSAT:
     """Rolling-horizon optimisation: plan over all open requests, commit only
     the sorties whose takeoff time has come, re-plan as information arrives."""
@@ -114,27 +143,38 @@ class RollingCPSAT:
                     until = s.land + (90 if s.aborted else spec.turnaround_min)
                 if until > now:
                     dr.append((now, math.ceil(until)))
-            fly_packs = {(s.nest, s.pack): s for s in sim.in_flight.values()}
-            for i, rdy in enumerate(ns.pack_ready):
-                if math.isinf(rdy):
-                    s = fly_packs.get((nid, i))
-                    rdy = s.land + spec.charge_minutes(s.energy_wh)
-                if rdy > now:
-                    pk.append((now, math.ceil(rdy)))
-            for f in ns.charger_free:
+            # Packs still in the air will need a charger when they land. Replay
+            # the simulator's first-come-first-served charging for them so the
+            # plan reserves that charger time instead of double-booking it.
+            charger_free = list(ns.charger_free)
+            for f in charger_free:
                 if f > now:
                     ch.append((now, math.ceil(f)))
+            landing = sorted((s.land, s.pack, s.energy_wh) for s in sim.in_flight.values() if s.nest == nid)
+            pack_back = {}
+            for land, pack, wh in landing:
+                c = min(range(len(charger_free)), key=lambda j: charger_free[j])
+                start = max(land, charger_free[c])
+                end = start + spec.charge_minutes(wh)
+                charger_free[c] = end
+                pack_back[pack] = end
+                ch.append((math.ceil(start), math.ceil(end)))   # ceil both ends: back-to-back never overlaps
+            for i, rdy in enumerate(ns.pack_ready):
+                if math.isinf(rdy):
+                    rdy = pack_back[i]
+                if rdy > now:
+                    pk.append((now, math.ceil(rdy)))
             fb.drones[nid], fb.packs[nid], fb.chargers[nid] = dr, pk, ch
         return fb
 
     def _replan(self, sim: Simulator, t: float) -> None:
+        # The planner never reads the weather-hold schedule: the simulator
+        # only asks for decisions outside holds, and when a hold lifts the
+        # `hold_end` event triggers a fresh plan.
         now = math.ceil(t - 1e-9)
-        for a, b in sim.scn.weather.holds:   # a hold that is already under way is known
-            if a <= t < b:
-                now = max(now, b)
         opts = build_options(sim.scn, list(sim.pending.values()), now)
         if opts:
-            res = solve(sim.scn, opts, self._fixed(sim, math.ceil(t - 1e-9)), time_limit_s=self.time_limit,
+            res = solve(sim.scn, opts, self._fixed(sim, now), time_limit_s=self.time_limit,
                         workers=self.workers, hint=self.plan, seed=sim.scn.seed, protect=self.protect)
             sim.solver_calls += 1
             sim.solver_time_s += res.wall_s

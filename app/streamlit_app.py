@@ -19,11 +19,13 @@ import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "app"))
+
+import day_cache  # noqa: E402
 
 from dronedispatch.energy import max_radius_km  # noqa: E402
-from dronedispatch.geo import offset_point  # noqa: E402
+from dronedispatch.geo import haversine_m, offset_point  # noqa: E402
 from dronedispatch.metrics import kpis, sorties_frame  # noqa: E402
-from dronedispatch.geo import haversine_m  # noqa: E402
 from dronedispatch.policies import FIFO, NearestNestPriority, PriorityGreedy, RollingCPSAT  # noqa: E402
 from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
 from dronedispatch.simulation import simulate  # noqa: E402
@@ -44,6 +46,8 @@ POLICY_FACTORY = {
     "CP-SAT rolling+Protect1": lambda: RollingCPSAT(time_limit_s=0.5, protect=1),
 }
 BASE_DAY = pd.Timestamp("2026-01-01")
+DEFAULT_SEED = 17     # median benchmark day (scripts/make_figures.py: median_day)
+DEFAULT_POLICIES = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling"]
 
 
 @st.cache_data(show_spinner=False)
@@ -58,6 +62,11 @@ def build_scenario(seed, demand, wind, disruptions, fleet):
 
 @st.cache_data(show_spinner=False, max_entries=64)
 def run_day(seed, demand, wind, disruptions, fleet_items, policy):
+    # the default view is precomputed by scripts/precompute_dashboard.py, so
+    # the page opens instantly; any other setting is simulated live
+    cached = day_cache.load(seed, demand, wind, disruptions, fleet_items, policy)
+    if cached is not None:
+        return cached
     fleet = {k: dict(v) for k, v in fleet_items}
     scn = build_scenario(seed, demand, wind, disruptions, fleet)
     res = simulate(scn, POLICY_FACTORY[policy]())
@@ -75,7 +84,8 @@ def circle(lat, lon, r_km, n=72):
 # ----------------------------------------------------------------------------- sidebar
 cfg = config()
 st.sidebar.title("Scenario")
-seed = st.sidebar.number_input("Day (random seed)", 0, 999, 4, help="Demand, weather and disruption draws")
+seed = st.sidebar.number_input("Day (random seed)", 0, 999, DEFAULT_SEED,
+                               help="Demand, weather and disruption draws. Day 17 is the median benchmark day.")
 demand = st.sidebar.slider("Demand multiplier", 0.5, 1.6, 1.0, 0.1, help="1.0 = 240 requests per day")
 wind = st.sidebar.slider("Mean wind multiplier", 0.0, 2.5, 1.0, 0.25)
 disruptions = st.sidebar.toggle("Disruptions (storms, aborts, charger faults, forecast error)", True)
@@ -92,7 +102,7 @@ with st.sidebar.expander("Fleet per nest"):
         }
 
 policies = st.sidebar.multiselect(
-    "Policies to compare", list(POLICY_FACTORY), default=["FIFO", "Priority", "CP-SAT rolling"]
+    "Policies to compare", list(POLICY_FACTORY), default=DEFAULT_POLICIES
 )
 if not policies:
     st.warning("Pick at least one policy.")
@@ -103,7 +113,8 @@ fleet_items = tuple((k, tuple(sorted(v.items()))) for k, v in sorted(fleet.items
 scn = build_scenario(seed, demand, wind, disruptions, fleet)
 
 results = {}
-with st.spinner("Simulating the day (CP-SAT policies re-plan ~100 times, this takes a few seconds)..."):
+with st.spinner("Simulating the day. Each CP-SAT policy re-plans about 100 times, which takes 1-3 minutes "
+                "for a setting that is not precomputed; results are cached after the first run."):
     for p in policies:
         results[p] = run_day(seed, demand, wind, disruptions, fleet_items, p)
 
@@ -285,7 +296,7 @@ with tab_exp:
     for name, caption in [
         ("policy_comparison.png", "Monte Carlo benchmark under disruptions (mean and 95% CI over simulated days)."),
         ("sensitivity.png", "One-at-a-time sensitivity."),
-        ("value_of_information.png", "The same policies on disruption-free days: what is left for any policy to win."),
+        ("clean_days.png", "The same policies on disruption-free days: what is left for any policy to win."),
     ]:
         p = ROOT / "docs/figures" / name
         if p.exists():

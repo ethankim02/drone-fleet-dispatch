@@ -14,7 +14,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from dronedispatch.energy import max_radius_km  # noqa: E402
-from dronedispatch.experiments import mean_ci, paired_diff  # noqa: E402
+from dronedispatch.experiments import mean_ci, paired_diff, t975  # noqa: E402
 from dronedispatch.geo import offset_point  # noqa: E402
 from dronedispatch.policies import PriorityGreedy, RollingCPSAT  # noqa: E402
 from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
@@ -29,7 +29,7 @@ POLICY_ORDER = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling",
                 "Hindsight CP-SAT"]
 # categorical slots in this order pass the dataviz palette check (adjacent CVD and normal-vision separation)
 POLICY_HEX = dict(zip(POLICY_ORDER, ["#257de0", "#f47230", "#6a4ce2", "#00b894", "#f2a600", "#ee7fac"]))
-POLICY_LABEL = {"Priority + nearest nest": "Priority +\nnearest nest", "CP-SAT rolling+Protect1": "CP-SAT rolling\n+ protection",
+POLICY_LABEL = {"Priority + nearest nest": "Priority +\nnearest nest", "CP-SAT rolling+Protect1": "CP-SAT rolling\n+ protect 1 unit",
                 "CP-SAT rolling": "CP-SAT rolling", "Hindsight CP-SAT": "Hindsight plan\n(demand known)"}
 
 plt.rcParams.update({
@@ -49,9 +49,11 @@ def _bars(ax, df, metrics, labels, policies):
         stats = [mean_ci(sub[m]) for m in metrics]
         mu = [s[0] for s in stats]
         ci = [0 if np.isnan(s[1]) else s[1] for s in stats]
+        # a share cannot exceed 100%: clip the interval there
+        err = [[c for c in ci], [min(c, 1 - m) for c, m in zip(ci, mu)]]
         pos = x - 0.4 + width * (i + 0.5)
         ax.bar(pos, mu, width * 0.9, color=POLICY_HEX[p], label=POLICY_LABEL.get(p, p), edgecolor="white", linewidth=1)
-        ax.errorbar(pos, mu, yerr=ci, fmt="none", ecolor=TEXT, elinewidth=1, capsize=2)
+        ax.errorbar(pos, mu, yerr=err, fmt="none", ecolor=TEXT, elinewidth=1, capsize=2)
     ax.set_xticks(x, labels)
     ax.set_ylim(0, 1.08)
     ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
@@ -59,6 +61,7 @@ def _bars(ax, df, metrics, labels, policies):
 
 def policy_comparison():
     df = pd.read_csv(RES / "benchmark.csv")
+    # protection-level variants are compared in a README table instead
     pols = [p for p in POLICY_ORDER if p in set(df.policy)]
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), gridspec_kw={"width_ratios": [3, 1.2]})
     _bars(axes[0], df, ["sla_STAT", "sla_URGENT", "sla_ROUTINE", "sla_rate"],
@@ -92,7 +95,7 @@ def sensitivity():
         for p in [q for q in POLICY_ORDER if q in set(sub.policy)]:
             g = sub[sub.policy == p].groupby("value")["weighted_service"]
             mu, sd, n = g.mean(), g.std(ddof=1), g.count()
-            ci = 1.96 * sd / np.sqrt(n)
+            ci = np.array([t975(k - 1) for k in n]) * sd / np.sqrt(n)
             ax.plot(mu.index, mu.values, marker="o", markersize=5, linewidth=2, color=POLICY_HEX[p],
                     label=POLICY_LABEL.get(p, p).replace("\n", " "))
             ax.fill_between(mu.index, mu - ci, mu + ci, color=POLICY_HEX[p], alpha=0.15, linewidth=0)
@@ -108,7 +111,7 @@ def sensitivity():
     plt.close(fig)
 
 
-def value_of_information():
+def clean_days():
     """Clean days: how much is left for any policy to win once disruptions are gone."""
     df = pd.read_csv(RES / "hindsight.csv")
     pols = [p for p in POLICY_ORDER if p in set(df.policy) and p != "Hindsight CP-SAT"]
@@ -118,7 +121,7 @@ def value_of_information():
     ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds, every policy plans with the true wind)",
                  loc="left", color=TEXT, fontsize=10)
     ax.legend(ncol=len(pols), loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=8)
-    fig.savefig(FIG / "value_of_information.png")
+    fig.savefig(FIG / "clean_days.png")
     plt.close(fig)
 
 
@@ -200,13 +203,14 @@ if __name__ == "__main__":
     network_map(cfg)
     schedule_example(cfg)
     for name, fn in [("benchmark.csv", policy_comparison), ("sensitivity.csv", sensitivity),
-                     ("hindsight.csv", value_of_information)]:
+                     ("hindsight.csv", clean_days)]:
         if (RES / name).exists():
             fn()
     if (RES / "benchmark.csv").exists():
         df = pd.read_csv(RES / "benchmark.csv")
         for a, b in [("CP-SAT rolling", "Priority"), ("Priority + nearest nest", "Priority"),
                      ("CP-SAT rolling", "Priority + nearest nest"), ("CP-SAT rolling+Protect1", "CP-SAT rolling"),
+                     ("CP-SAT rolling+Protect2", "CP-SAT rolling"), ("Priority+Protect1", "Priority"),
                      ("Priority", "FIFO")]:
             for m in ("weighted_service", "sla_rate", "sla_STAT", "sla_ROUTINE", "p95_min"):
                 mu, ci = paired_diff(df, m, a, b)

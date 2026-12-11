@@ -1,0 +1,192 @@
+"""Render the README figures from results/*.csv (and one simulated day).
+
+    python scripts/make_figures.py
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from dronedispatch.energy import max_radius_km  # noqa: E402
+from dronedispatch.experiments import mean_ci, paired_diff  # noqa: E402
+from dronedispatch.geo import offset_point  # noqa: E402
+from dronedispatch.policies import PriorityGreedy, RollingCPSAT  # noqa: E402
+from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
+from dronedispatch.simulation import simulate  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+FIG = ROOT / "docs/figures"
+RES = ROOT / "results"
+TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+PRIORITY_HEX = {"STAT": "#ec4647", "URGENT": "#f2a600", "ROUTINE": "#257de0"}
+POLICY_ORDER = ["FIFO", "Priority", "CP-SAT rolling", "CP-SAT rolling+Protect1", "Clairvoyant CP-SAT"]
+POLICY_HEX = dict(zip(POLICY_ORDER, ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#ee7fac"]))
+POLICY_LABEL = {"CP-SAT rolling+Protect1": "CP-SAT rolling\n+ protection", "CP-SAT rolling": "CP-SAT rolling",
+                "Clairvoyant CP-SAT": "Clairvoyant\n(perfect info)"}
+
+plt.rcParams.update({
+    "font.size": 10, "axes.edgecolor": MUTED, "axes.labelcolor": TEXT, "xtick.color": MUTED,
+    "ytick.color": MUTED, "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
+    "grid.color": GRID, "grid.linewidth": 0.8, "axes.axisbelow": True, "legend.frameon": False,
+    "figure.dpi": 150, "savefig.bbox": "tight",
+})
+
+
+def _bars(ax, df, metrics, labels, policies):
+    n = len(policies)
+    width = 0.8 / n
+    x = np.arange(len(metrics))
+    for i, p in enumerate(policies):
+        sub = df[df.policy == p]
+        stats = [mean_ci(sub[m]) for m in metrics]
+        mu = [s[0] for s in stats]
+        ci = [0 if np.isnan(s[1]) else s[1] for s in stats]
+        pos = x - 0.4 + width * (i + 0.5)
+        ax.bar(pos, mu, width * 0.9, color=POLICY_HEX[p], label=POLICY_LABEL.get(p, p), edgecolor="white", linewidth=1)
+        ax.errorbar(pos, mu, yerr=ci, fmt="none", ecolor=TEXT, elinewidth=1, capsize=2)
+    ax.set_xticks(x, labels)
+    ax.set_ylim(0, 1.08)
+    ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+
+
+def policy_comparison():
+    df = pd.read_csv(RES / "benchmark.csv")
+    pols = [p for p in POLICY_ORDER if p in set(df.policy)]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4), gridspec_kw={"width_ratios": [3, 1.3]})
+    _bars(axes[0], df, ["sla_STAT", "sla_URGENT", "sla_ROUTINE", "sla_rate"],
+          ["STAT (30 min)", "URGENT (60 min)", "ROUTINE (180 min)", "All requests"], pols)
+    axes[0].set_ylabel("Delivered within SLA")
+    axes[0].set_title(f"On-time delivery by priority ({df.seed.nunique()} simulated days, 95% CI)", loc="left", color=TEXT)
+    axes[0].legend(ncol=len(pols), loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=9)
+
+    ax = axes[1]
+    for i, p in enumerate(pols):
+        mu, ci = mean_ci(df[df.policy == p].weighted_service)
+        ax.barh(i, mu, color=POLICY_HEX[p], height=0.6)
+        ax.errorbar(mu, i, xerr=ci, fmt="none", ecolor=TEXT, elinewidth=1, capsize=2)
+        ax.text(mu + 0.01, i, f"{mu:.1%}", va="center", color=TEXT, fontsize=9)
+    ax.set_yticks(range(len(pols)), [POLICY_LABEL.get(p, p).replace("\n", " ") for p in pols])
+    ax.invert_yaxis()
+    ax.set_xlim(0.5, 1.08)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    ax.set_title("Priority-weighted service", loc="left", color=TEXT)
+    ax.grid(axis="y", visible=False)
+    fig.savefig(FIG / "policy_comparison.png")
+    plt.close(fig)
+
+
+def sensitivity():
+    df = pd.read_csv(RES / "sensitivity.csv")
+    params = list(dict.fromkeys(df.param))
+    fig, axes = plt.subplots(2, 3, figsize=(12, 6.5), sharey=True)
+    for ax, prm in zip(axes.flat, params):
+        sub = df[df.param == prm]
+        for p in [q for q in POLICY_ORDER if q in set(sub.policy)]:
+            g = sub[sub.policy == p].groupby("value")["weighted_service"]
+            mu, sd, n = g.mean(), g.std(ddof=1), g.count()
+            ci = 1.96 * sd / np.sqrt(n)
+            ax.plot(mu.index, mu.values, marker="o", markersize=5, linewidth=2, color=POLICY_HEX[p],
+                    label=POLICY_LABEL.get(p, p).replace("\n", " "))
+            ax.fill_between(mu.index, mu - ci, mu + ci, color=POLICY_HEX[p], alpha=0.15, linewidth=0)
+        ax.set_title(prm, loc="left", color=TEXT, fontsize=10)
+        ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Priority-weighted service")
+    axes.flat[0].legend(loc="lower right", fontsize=9)
+    fig.suptitle("Sensitivity: one parameter at a time, all others at the base case (0 = base fleet)",
+                 x=0.01, ha="left", color=TEXT)
+    fig.tight_layout()
+    fig.savefig(FIG / "sensitivity.png")
+    plt.close(fig)
+
+
+def value_of_information():
+    df = pd.read_csv(RES / "clairvoyant.csv")
+    pols = [p for p in POLICY_ORDER if p in set(df.policy)]
+    fig, ax = plt.subplots(figsize=(8, 3.6))
+    _bars(ax, df, ["sla_STAT", "sla_ROUTINE", "sla_rate", "weighted_service"],
+          ["STAT on time", "ROUTINE on time", "All on time", "Weighted service"], pols)
+    ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds): how close real-time dispatch gets to perfect information",
+                 loc="left", color=TEXT, fontsize=10)
+    ax.legend(ncol=len(pols), loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=8)
+    fig.savefig(FIG / "value_of_information.png")
+    plt.close(fig)
+
+
+def network_map(cfg):
+    scn = make_scenario(cfg, seed=0)
+    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    r = max_radius_km(scn.spec, 2.0)
+    kinds = {"hospital": ("#ec4647", "Hospital"), "clinic": ("#008a17", "Clinic"),
+             "urgent_care": ("#6a4ce2", "Urgent care"), "lab": ("#666666", "Lab")}
+    for n in scn.nests:
+        ring = np.array([offset_point(n.lat, n.lon, r * 1000, b) for b in np.linspace(0, 360, 120)])
+        ax.plot(ring[:, 1], ring[:, 0], color=MUTED, linewidth=1, linestyle="--")
+        ax.scatter(n.lon, n.lat, marker="s", s=90, color=TEXT, zorder=3)
+        ax.annotate(f"{n.name}\n{n.drones} drones · {n.packs} packs · {n.chargers} chargers", (n.lon, n.lat),
+                    xytext=(8, -4), textcoords="offset points", fontsize=8, color=TEXT)
+    for k, (c, lab) in kinds.items():
+        s = [x for x in scn.sites if x.kind == k]
+        ax.scatter([x.lon for x in s], [x.lat for x in s], s=[25 + 15 * x.weight for x in s], color=c, label=lab,
+                   edgecolor="white", linewidth=0.8, zorder=2)
+    ax.set_aspect(1 / np.cos(np.radians(30.3)))
+    ax.set_xlabel("longitude")
+    ax.set_ylabel("latitude")
+    ax.legend(loc="lower right", fontsize=8)
+    ax.set_title(f"Network: 3 nests, {len(scn.sites)} synthetic delivery sites, {r:.0f} km still-air radius (dashed)",
+                 loc="left", color=TEXT, fontsize=10)
+    fig.savefig(FIG / "network_map.png")
+    plt.close(fig)
+
+
+def schedule_example(cfg, seed=4):
+    """Same storm day under the Priority rule and the optimizer."""
+    scn = make_scenario(cfg, seed=seed)
+    fig, axes = plt.subplots(2, 1, figsize=(12, 6.5), sharex=True)
+    for ax, pol in zip(axes, [PriorityGreedy(), RollingCPSAT(time_limit_s=0.5, protect=1)]):
+        res = simulate(scn, pol)
+        units = [(n.id, i) for n in scn.nests for i in range(n.drones)]
+        idx = {u: k for k, u in enumerate(units)}
+        for s in res.sorties:
+            y = idx[(s.nest, s.drone)]
+            color = "#9c9c9c" if s.aborted else PRIORITY_HEX[s.priority]
+            ax.barh(y, s.land - s.takeoff, left=s.takeoff, height=0.7, color=color, edgecolor="white", linewidth=0.6)
+        for a, b in scn.weather.holds:
+            ax.axvspan(a, b, color=GRID, zorder=0)
+            ax.text((a + b) / 2, len(units) - 0.4, "storm hold", ha="center", fontsize=8, color=MUTED)
+        missed = sum(1 for r in scn.requests if res.outcome.get(r.id) != "served")
+        stat_miss = sum(1 for r in scn.requests if r.priority.value == "STAT" and res.outcome.get(r.id) != "served")
+        ax.set_yticks(range(len(units)), [f"{n} #{i + 1}" for n, i in units], fontsize=7)
+        ax.set_title(f"{res.policy}: {missed} requests late or missed ({stat_miss} STAT)", loc="left", color=TEXT, fontsize=10)
+        ax.grid(axis="y", visible=False)
+    ticks = np.arange(0, scn.horizon + 1, 120)
+    axes[1].set_xticks(ticks, [scn.clock(t) for t in ticks])
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in PRIORITY_HEX.values()] + [plt.Rectangle((0, 0), 1, 1, color="#9c9c9c")]
+    axes[0].legend(handles, list(PRIORITY_HEX) + ["aborted"], ncol=4, loc="upper right", bbox_to_anchor=(1, 1.25), fontsize=8)
+    fig.tight_layout()
+    fig.savefig(FIG / "schedule_example.png")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    FIG.mkdir(parents=True, exist_ok=True)
+    cfg = load_config(ROOT / "configs/austin_medical.yaml")
+    network_map(cfg)
+    schedule_example(cfg)
+    for name, fn in [("benchmark.csv", policy_comparison), ("sensitivity.csv", sensitivity),
+                     ("clairvoyant.csv", value_of_information)]:
+        if (RES / name).exists():
+            fn()
+    if (RES / "benchmark.csv").exists():
+        df = pd.read_csv(RES / "benchmark.csv")
+        for a, b in [("CP-SAT rolling+Protect1", "Priority"), ("CP-SAT rolling", "Priority"), ("Priority", "FIFO")]:
+            for m in ("weighted_service", "sla_rate", "sla_STAT"):
+                mu, ci = paired_diff(df, m, a, b)
+                print(f"{a} - {b} [{m}]: {mu:+.3f} ± {ci:.3f}")
+    print("figures written to", FIG)

@@ -6,6 +6,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from .geo import haversine_m
 from .simulation import DayResult
 
 
@@ -26,6 +27,9 @@ def kpis(res: DayResult) -> dict:
         "sla_rate": len(served) / max(len(reqs), 1),
         "weighted_service": sum(r.weight for r in served) / max(w_total, 1),
     }
+    # requests that were not on time: delivered late, or never delivered
+    out["late"] = sum(1 for r in reqs if res.outcome.get(r.id) == "late")
+    out["missed"] = sum(1 for r in reqs if res.outcome.get(r.id, "missed") == "missed")
     for pr in ("STAT", "URGENT", "ROUTINE"):
         rs = [r for r in reqs if r.priority.value == pr]
         ok = [r for r in rs if res.outcome.get(r.id) == "served"]
@@ -44,6 +48,15 @@ def kpis(res: DayResult) -> dict:
     out["reserve_breaches"] = sum(s.energy_wh > scn.spec.usable_wh for s in flown)
     out["min_landing_soc"] = min((s.landing_soc for s in flown), default=math.nan)
     out["energy_kwh"] = sum(s.energy_wh for s in flown) / 1000
+    # nest choice: how far each sortie flew compared with the closest nest
+    extra = []
+    for s in flown:
+        site = scn.site(scn.requests[s.req].site_id)
+        nearest = min(haversine_m(*n.latlon, *site.latlon) for n in scn.nests) / 1000
+        extra.append(s.distance_km - nearest)
+    out["mean_km"] = float(np.mean([s.distance_km for s in flown])) if flown else math.nan
+    out["extra_km_vs_nearest"] = float(np.mean(extra)) if extra else math.nan
+    out["share_not_nearest"] = float(np.mean([e > 0.5 for e in extra])) if extra else math.nan
     out["solver_calls"] = res.solver_calls
     out["solver_s"] = res.solver_time_s
     return out

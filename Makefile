@@ -1,26 +1,29 @@
 PY ?= python
 
-.PHONY: install test benchmark clairvoyant sensitivity figures results app
+.PHONY: install test quick benchmark hindsight sensitivity figures results app
 
 install:
-	$(PY) -m pip install -e ".[app,dev]"
+	$(PY) -m pip install -r requirements.txt && $(PY) -m pip install -e ".[dev]"
 
 test:
 	$(PY) -m pytest -q
 
-benchmark:      ## Monte Carlo, 30 days x 4 policies (~10 min on 4 cores)
+quick:          ## 3-day smoke run of the benchmark (~3 min on 4 cores); writes results/quick.csv
+	$(PY) scripts/run_benchmark.py --seeds 3 --out results/quick.csv
+
+benchmark:      ## Monte Carlo, 30 days x 5 policies (~10 min on 4 cores)
 	$(PY) scripts/run_benchmark.py --seeds 30
 
-clairvoyant:    ## perfect-information bound, 5 days (~10 min)
-	$(PY) scripts/run_clairvoyant.py --seeds 5
+hindsight:      ## value of information + upper bound, 10 disruption-free days (~10 min)
+	$(PY) scripts/run_hindsight.py --seeds 10
 
-sensitivity:    ## 26 settings x 8 days x 2 policies (~25 min)
-	$(PY) scripts/run_sensitivity.py --seeds 8
+sensitivity:    ## 17 settings x 6 days x 3 policies (~45 min on 4 cores)
+	$(PY) scripts/run_sensitivity.py --seeds 6
 
 figures:
 	$(PY) scripts/make_figures.py
 
-results: benchmark clairvoyant sensitivity figures
+results: benchmark hindsight sensitivity figures
 
 app:
 	streamlit run app/streamlit_app.py

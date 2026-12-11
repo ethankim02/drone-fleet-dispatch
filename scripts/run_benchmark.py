@@ -16,13 +16,14 @@ if __name__ == "__main__":
     ap.add_argument("--config", default=ROOT / "configs/austin_medical.yaml")
     ap.add_argument("--seeds", type=int, default=30)
     ap.add_argument("--processes", type=int, default=4)
+    ap.add_argument("--out", default=ROOT / "results/benchmark.csv")
     a = ap.parse_args()
     cfg = load_config(a.config)
     t0 = time.time()
     df = run_grid(cfg, range(a.seeds), [({}, {})], POLICIES.keys(), a.processes)
-    out = ROOT / "results/benchmark.csv"
+    out = Path(a.out)
     out.parent.mkdir(exist_ok=True)
     df.to_csv(out, index=False)
-    cols = ["sla_rate", "weighted_service", "sla_STAT", "sla_URGENT", "sla_ROUTINE", "p95_min", "drone_utilization"]
+    cols = ["sla_rate", "weighted_service", "sla_STAT", "sla_URGENT", "sla_ROUTINE", "p95_min", "drone_utilization", "share_not_nearest", "reserve_breaches"]
     print(df.groupby("policy")[cols].mean().round(3).to_string())
     print(f"wrote {out} in {time.time() - t0:.0f}s")

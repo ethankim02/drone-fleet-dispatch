@@ -1,5 +1,5 @@
-"""Experiment runners: policy benchmark (Monte Carlo), clairvoyant bound,
-and one-at-a-time sensitivity sweeps."""
+"""Experiment runners: policy benchmark (Monte Carlo), hindsight plan with an
+upper bound, and one-at-a-time sensitivity sweeps."""
 from __future__ import annotations
 
 import math
@@ -12,26 +12,40 @@ import pandas as pd
 
 from .metrics import kpis
 from .optimizer import build_options, solve
-from .policies import FIFO, Planned, PriorityGreedy, RollingCPSAT
+from .policies import FIFO, NearestNestPriority, Planned, PriorityGreedy, RollingCPSAT
 from .scenario import Scenario, make_scenario
 from .simulation import DayResult, simulate
 
 POLICIES: dict[str, Callable[[], object]] = {
     "FIFO": lambda: FIFO(),
     "Priority": lambda: PriorityGreedy(),
+    "Priority + nearest nest": lambda: NearestNestPriority(),
     "CP-SAT rolling": lambda: RollingCPSAT(time_limit_s=0.5),
     "CP-SAT rolling+Protect1": lambda: RollingCPSAT(time_limit_s=0.5, protect=1),
 }
 
 
-def clairvoyant(scn: Scenario, time_limit_s: float = 60.0, workers: int = 4) -> tuple[DayResult, object]:
-    """Solve the whole day with every request known at 08:00, then execute
-    the plan in the simulator. The solve is warm-started from the better of
-    the real-time policies, so the clairvoyant plan is never worse than them;
-    the remaining difference is the value of knowing demand in advance.
+def hindsight(scn: Scenario, time_limit_s: float = 60.0, workers: int = 1) -> tuple[DayResult, dict]:
+    """Perfect-information benchmark on a disruption-free day.
 
-    Perfect information includes the wind, so the plan uses no wind margin;
-    call it on a disruption-free scenario (forecast == actual)."""
+    1. Hindsight plan: solve the whole day with every request (and the true
+       wind) known at 08:00, warm-started from the better real-time policy,
+       then execute the plan in the simulator. This is a strong *solution*,
+       not a bound: the solver stops at its time limit, and the simulator's
+       continuous clock can occasionally do slightly better than the
+       integer-minute plan.
+    2. Upper bound: the same model with the objective "weighted on-time
+       deliveries only". CP-SAT's proven bound divided by the total weight
+       bounds the weighted service any schedule can reach within the planning
+       model (integer minutes, worst-hour wind inside each takeoff window).
+
+    The scenario must be disruption-free (forecast == actual, no holds,
+    aborts or faults); the plan uses no wind margin, and the caller should
+    run the real-time policies with wind_margin_ms=0 as well, so every
+    policy sees the same wind information.
+    """
+    assert not scn.weather.holds and not scn.charger_faults, "use a disruption-free scenario"
+    assert scn.disruptions.abort_prob == 0, "use a disruption-free scenario"
     scn = replace(scn, wind_margin_ms=0.0)
     best, hint = -1.0, {}
     for make in (PriorityGreedy, lambda: RollingCPSAT(time_limit_s=0.5)):
@@ -43,7 +57,12 @@ def clairvoyant(scn: Scenario, time_limit_s: float = 60.0, workers: int = 4) -> 
     opts = build_options(scn, scn.requests, 0)
     res = solve(scn, opts, time_limit_s=time_limit_s, workers=workers, hint=hint, seed=scn.seed)
     plan = {a.req: (a.nest, a.takeoff) for a in res.assignments.values()}
-    return simulate(scn, Planned(plan)), res
+    ub = solve(scn, opts, time_limit_s=time_limit_s / 2, workers=workers, hint=plan, seed=scn.seed,
+               objective="service")
+    w_total = sum(r.weight for r in scn.requests)
+    info = {"plan_status": res.status, "plan_gap": res.gap, "ub_status": ub.status,
+            "ub_weighted_service": min(ub.best_bound, w_total) / w_total}
+    return simulate(scn, Planned(plan, name="Hindsight CP-SAT")), info
 
 
 def _one_day(args) -> list[dict]:

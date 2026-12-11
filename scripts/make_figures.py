@@ -25,10 +25,12 @@ FIG = ROOT / "docs/figures"
 RES = ROOT / "results"
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 PRIORITY_HEX = {"STAT": "#ec4647", "URGENT": "#f2a600", "ROUTINE": "#257de0"}
-POLICY_ORDER = ["FIFO", "Priority", "CP-SAT rolling", "CP-SAT rolling+Protect1", "Clairvoyant CP-SAT"]
-POLICY_HEX = dict(zip(POLICY_ORDER, ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#ee7fac"]))
-POLICY_LABEL = {"CP-SAT rolling+Protect1": "CP-SAT rolling\n+ protection", "CP-SAT rolling": "CP-SAT rolling",
-                "Clairvoyant CP-SAT": "Clairvoyant\n(perfect info)"}
+POLICY_ORDER = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling", "CP-SAT rolling+Protect1",
+                "Hindsight CP-SAT"]
+# categorical slots in this order pass the dataviz palette check (adjacent CVD and normal-vision separation)
+POLICY_HEX = dict(zip(POLICY_ORDER, ["#257de0", "#f47230", "#6a4ce2", "#00b894", "#f2a600", "#ee7fac"]))
+POLICY_LABEL = {"Priority + nearest nest": "Priority +\nnearest nest", "CP-SAT rolling+Protect1": "CP-SAT rolling\n+ protection",
+                "CP-SAT rolling": "CP-SAT rolling", "Hindsight CP-SAT": "Hindsight plan\n(demand known)"}
 
 plt.rcParams.update({
     "font.size": 10, "axes.edgecolor": MUTED, "axes.labelcolor": TEXT, "xtick.color": MUTED,
@@ -58,7 +60,7 @@ def _bars(ax, df, metrics, labels, policies):
 def policy_comparison():
     df = pd.read_csv(RES / "benchmark.csv")
     pols = [p for p in POLICY_ORDER if p in set(df.policy)]
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4), gridspec_kw={"width_ratios": [3, 1.3]})
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), gridspec_kw={"width_ratios": [3, 1.2]})
     _bars(axes[0], df, ["sla_STAT", "sla_URGENT", "sla_ROUTINE", "sla_rate"],
           ["STAT (30 min)", "URGENT (60 min)", "ROUTINE (180 min)", "All requests"], pols)
     axes[0].set_ylabel("Delivered within SLA")
@@ -68,14 +70,14 @@ def policy_comparison():
     ax = axes[1]
     for i, p in enumerate(pols):
         mu, ci = mean_ci(df[df.policy == p].weighted_service)
-        ax.barh(i, mu, color=POLICY_HEX[p], height=0.6)
-        ax.errorbar(mu, i, xerr=ci, fmt="none", ecolor=TEXT, elinewidth=1, capsize=2)
-        ax.text(mu + 0.01, i, f"{mu:.1%}", va="center", color=TEXT, fontsize=9)
-    ax.set_yticks(range(len(pols)), [POLICY_LABEL.get(p, p).replace("\n", " ") for p in pols])
-    ax.invert_yaxis()
-    ax.set_xlim(0.5, 1.08)
-    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
-    ax.set_title("Priority-weighted service", loc="left", color=TEXT)
+        ax.errorbar(mu, i, xerr=ci, fmt="o", color=POLICY_HEX[p], ecolor=POLICY_HEX[p], markersize=8,
+                    elinewidth=2, capsize=3)
+        ax.text(mu, i - 0.28, f"{mu:.1%}", ha="center", va="bottom", color=TEXT, fontsize=9)
+    ax.set_yticks(range(len(pols)), [POLICY_LABEL.get(p, p) for p in pols], fontsize=9)
+    ax.set_ylim(len(pols) - 0.5, -0.8)
+    ax.set_xlim(0.6, 1.0)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.set_title("Priority-weighted service\n(dot = mean, line = 95% CI)", loc="left", color=TEXT, fontsize=10)
     ax.grid(axis="y", visible=False)
     fig.savefig(FIG / "policy_comparison.png")
     plt.close(fig)
@@ -107,13 +109,17 @@ def sensitivity():
 
 
 def value_of_information():
-    df = pd.read_csv(RES / "clairvoyant.csv")
+    df = pd.read_csv(RES / "hindsight.csv")
     pols = [p for p in POLICY_ORDER if p in set(df.policy)]
-    fig, ax = plt.subplots(figsize=(8, 3.6))
+    fig, ax = plt.subplots(figsize=(9, 3.8))
     _bars(ax, df, ["sla_STAT", "sla_ROUTINE", "sla_rate", "weighted_service"],
           ["STAT on time", "ROUTINE on time", "All on time", "Weighted service"], pols)
-    ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds): how close real-time dispatch gets to perfect information",
-                 loc="left", color=TEXT, fontsize=10)
+    ub = df[df.policy == "Hindsight CP-SAT"].ub_weighted_service.mean()
+    if ub < 0.999:   # only draw a bound that says something
+        ax.plot([2.6, 3.4], [ub, ub], color=TEXT, linewidth=1.5, linestyle="--")
+        ax.text(3.4, ub + 0.015, f"upper bound {ub:.1%}", ha="right", va="bottom", fontsize=8, color=TEXT)
+    ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds, true wind for every policy): "
+                 "how much does knowing the day's demand in advance buy?", loc="left", color=TEXT, fontsize=10)
     ax.legend(ncol=len(pols), loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=8)
     fig.savefig(FIG / "value_of_information.png")
     plt.close(fig)
@@ -130,7 +136,8 @@ def network_map(cfg):
         ax.plot(ring[:, 1], ring[:, 0], color=MUTED, linewidth=1, linestyle="--")
         ax.scatter(n.lon, n.lat, marker="s", s=90, color=TEXT, zorder=3)
         ax.annotate(f"{n.name}\n{n.drones} drones · {n.packs} packs · {n.chargers} chargers", (n.lon, n.lat),
-                    xytext=(8, -4), textcoords="offset points", fontsize=8, color=TEXT)
+                    xytext=(9, -6), textcoords="offset points", fontsize=8, color=TEXT, zorder=1,
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor="none", alpha=0.7))
     for k, (c, lab) in kinds.items():
         s = [x for x in scn.sites if x.kind == k]
         ax.scatter([x.lon for x in s], [x.lat for x in s], s=[25 + 15 * x.weight for x in s], color=c, label=lab,
@@ -149,7 +156,7 @@ def schedule_example(cfg, seed=4):
     """Same storm day under the Priority rule and the optimizer."""
     scn = make_scenario(cfg, seed=seed)
     fig, axes = plt.subplots(2, 1, figsize=(12, 6.5), sharex=True)
-    for ax, pol in zip(axes, [PriorityGreedy(), RollingCPSAT(time_limit_s=0.5, protect=1)]):
+    for ax, pol in zip(axes, [PriorityGreedy(), RollingCPSAT(time_limit_s=0.5)]):
         res = simulate(scn, pol)
         units = [(n.id, i) for n in scn.nests for i in range(n.drones)]
         idx = {u: k for k, u in enumerate(units)}
@@ -180,13 +187,15 @@ if __name__ == "__main__":
     network_map(cfg)
     schedule_example(cfg)
     for name, fn in [("benchmark.csv", policy_comparison), ("sensitivity.csv", sensitivity),
-                     ("clairvoyant.csv", value_of_information)]:
+                     ("hindsight.csv", value_of_information)]:
         if (RES / name).exists():
             fn()
     if (RES / "benchmark.csv").exists():
         df = pd.read_csv(RES / "benchmark.csv")
-        for a, b in [("CP-SAT rolling+Protect1", "Priority"), ("CP-SAT rolling", "Priority"), ("Priority", "FIFO")]:
-            for m in ("weighted_service", "sla_rate", "sla_STAT"):
+        for a, b in [("CP-SAT rolling", "Priority"), ("Priority + nearest nest", "Priority"),
+                     ("CP-SAT rolling", "Priority + nearest nest"), ("CP-SAT rolling+Protect1", "CP-SAT rolling"),
+                     ("Priority", "FIFO")]:
+            for m in ("weighted_service", "sla_rate", "sla_STAT", "sla_ROUTINE", "p95_min"):
                 mu, ci = paired_diff(df, m, a, b)
                 print(f"{a} - {b} [{m}]: {mu:+.3f} ± {ci:.3f}")
     print("figures written to", FIG)

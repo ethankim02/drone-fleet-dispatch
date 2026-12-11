@@ -23,7 +23,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from dronedispatch.energy import max_radius_km  # noqa: E402
 from dronedispatch.geo import offset_point  # noqa: E402
 from dronedispatch.metrics import kpis, sorties_frame  # noqa: E402
-from dronedispatch.policies import FIFO, PriorityGreedy, RollingCPSAT  # noqa: E402
+from dronedispatch.geo import haversine_m  # noqa: E402
+from dronedispatch.policies import FIFO, NearestNestPriority, PriorityGreedy, RollingCPSAT  # noqa: E402
 from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
 from dronedispatch.simulation import simulate  # noqa: E402
 
@@ -31,15 +32,16 @@ st.set_page_config(page_title="Drone fleet dispatch", layout="wide")
 
 PRIORITY_HEX = {"STAT": "#ec4647", "URGENT": "#f2a600", "ROUTINE": "#257de0"}
 PRIORITY_COLORS = {k: [int(v[i:i + 2], 16) for i in (1, 3, 5)] for k, v in PRIORITY_HEX.items()}
-POLICY_HEX = {"FIFO": "#257de0", "Priority": "#f47230", "Priority+Protect1": "#ee7fac",
-              "CP-SAT rolling": "#00b894", "CP-SAT rolling+Protect1": "#6a4ce2"}
+POLICY_HEX = {"FIFO": "#257de0", "Priority": "#f47230", "Priority + nearest nest": "#6a4ce2",
+              "CP-SAT rolling": "#00b894", "CP-SAT rolling+Protect1": "#f2a600"}
 KIND_COLORS = {"hospital": [236, 70, 71], "clinic": [0, 138, 23], "urgent_care": [106, 76, 226], "lab": [120, 120, 120]}
+# same settings as the offline benchmark, so the dashboard reproduces README numbers
 POLICY_FACTORY = {
     "FIFO": lambda: FIFO(),
     "Priority": lambda: PriorityGreedy(),
-    "Priority+Protect1": lambda: PriorityGreedy(protect=1),
-    "CP-SAT rolling": lambda: RollingCPSAT(time_limit_s=0.3),
-    "CP-SAT rolling+Protect1": lambda: RollingCPSAT(time_limit_s=0.3, protect=1),
+    "Priority + nearest nest": lambda: NearestNestPriority(),
+    "CP-SAT rolling": lambda: RollingCPSAT(time_limit_s=0.5),
+    "CP-SAT rolling+Protect1": lambda: RollingCPSAT(time_limit_s=0.5, protect=1),
 }
 BASE_DAY = pd.Timestamp("2026-01-01")
 
@@ -90,7 +92,7 @@ with st.sidebar.expander("Fleet per nest"):
         }
 
 policies = st.sidebar.multiselect(
-    "Policies to compare", list(POLICY_FACTORY), default=["FIFO", "Priority", "CP-SAT rolling+Protect1"]
+    "Policies to compare", list(POLICY_FACTORY), default=["FIFO", "Priority", "CP-SAT rolling"]
 )
 if not policies:
     st.warning("Pick at least one policy.")
@@ -131,9 +133,40 @@ for col, (label, key, fmt) in zip(cols, tiles):
         delta = (f"{d:+.0f} min" if key == "p95_min" else f"{d:+.1%}") + f" vs {policies[0]}"
     col.metric(label, fmt.format(k[key]), delta, delta_color="inverse" if key == "p95_min" else "normal")
 
-tab_map, tab_sched, tab_cmp, tab_log, tab_exp = st.tabs(
-    ["Network & flights", "Schedule", "Policy comparison", "Ops log", "Experiments"]
+tab_map, tab_sched, tab_dec, tab_cmp, tab_log, tab_exp = st.tabs(
+    ["Network & flights", "Schedule", "One dispatch decision", "Policy comparison", "Ops log", "Experiments"]
 )
+
+# ----------------------------------------------------------------------------- one decision
+with tab_dec:
+    st.markdown("A request comes in. Which nest flies it, and when? Pick a request to see what each "
+                "policy did with it, next to the nests that could have flown it.")
+    pri = st.radio("Priority", ["STAT", "URGENT", "ROUTINE"], horizontal=True)
+    reqs = [r for r in scn.requests if r.priority.value == pri]
+    if reqs:
+        r = st.selectbox(
+            "Request", reqs,
+            format_func=lambda q: f"#{q.id} · {scn.site(q.site_id).name} · in {scn.clock(q.release)} · due {scn.clock(q.deadline)}",
+        )
+        site = scn.site(r.site_id)
+        st.dataframe(pd.DataFrame([{
+            "nest": n.name, "distance km": round(haversine_m(*n.latlon, *site.latlon) / 1000, 1),
+        } for n in scn.nests]).sort_values("distance km"), width="stretch", hide_index=True)
+        rows = []
+        for pol, (_, sdf, out, _) in results.items():
+            mine = sdf[sdf.req == r.id] if len(sdf) else sdf
+            if len(mine):
+                s0 = mine.iloc[-1]
+                rows.append({"policy": pol, "nest": scn.nest(s0.nest).name, "km": round(s0.distance_km, 1),
+                             "waited (min)": round(s0.takeoff - r.release), "takeoff": scn.clock(s0.takeoff),
+                             "delivered": "" if math.isnan(s0.deliver) else scn.clock(s0.deliver),
+                             "attempts": len(mine), "outcome": out.get(r.id, "missed")})
+            else:
+                rows.append({"policy": pol, "nest": "not flown", "outcome": out.get(r.id, "missed")})
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    else:
+        st.info("No requests of this priority today.")
+
 
 # ----------------------------------------------------------------------------- map
 with tab_map:
@@ -252,7 +285,7 @@ with tab_exp:
     for name, caption in [
         ("policy_comparison.png", "Monte Carlo benchmark under disruptions (mean and 95% CI over simulated days)."),
         ("sensitivity.png", "One-at-a-time sensitivity."),
-        ("value_of_information.png", "Real-time policies vs the clairvoyant optimum on disruption-free days."),
+        ("value_of_information.png", "Real-time policies vs a hindsight plan that knows the whole day in advance, with a proven upper bound."),
     ]:
         p = ROOT / "docs/figures" / name
         if p.exists():

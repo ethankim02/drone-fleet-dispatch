@@ -87,7 +87,11 @@ class Simulator:
     def __init__(self, scn: Scenario, policy: Policy, seed: int | None = None):
         self.scn = scn
         self.policy = policy
-        self.rng = np.random.default_rng(scn.seed + 10_007 if seed is None else seed)
+        # Random events tied to a sortie (abort, where it turns back, repair
+        # time) are drawn from a stream keyed by (request, attempt), not from
+        # one sequential RNG. Every policy therefore faces the same disruption
+        # for the same request: common random numbers across policies.
+        self._base_seed = scn.seed + 10_007 if seed is None else seed
         self.t = 0.0
         self.nests = {
             n.id: NestState([0.0] * n.drones, [0.0] * n.drones, [0.0] * n.packs, [0.0] * n.chargers)
@@ -104,7 +108,7 @@ class Simulator:
         self._seq = 0
         self.solver_calls = 0
         self.solver_time_s = 0.0
-        self._abort_draws: dict[int, float] = {}
+        self._attempts: dict[int, int] = {}
 
     # ------------------------------------------------------------------ events
     def push(self, t: float, kind: str, payload=None) -> None:
@@ -158,10 +162,13 @@ class Simulator:
         wind = self.scn.weather.actual_at(t)
         act = plan_sortie(nest.latlon, site.latlon, r.payload_kg, wind, spec)
 
-        aborted = self.rng.random() < self.scn.disruptions.abort_prob
+        attempt = self._attempts.get(rid, 0)
+        self._attempts[rid] = attempt + 1
+        draw = self.sortie_draws(rid, attempt)
+        aborted = draw["abort"] < self.scn.disruptions.abort_prob
         if aborted:
-            # turn back at a random point of the outbound leg
-            u = self.rng.random()
+            # turn back after a random fraction of the planned flight time
+            u = draw["turn_back"]
             flight_s = u * (act.t_out_s + act.t_back_s)
             land = t + (2 * spec.vtol_s + flight_s) / 60.0
             energy = spec.p_hover_w * 2 * spec.vtol_s / 3600 + u * (act.energy_wh - spec.p_hover_w * (2 * spec.vtol_s + spec.drop_hover_s) / 3600)
@@ -183,6 +190,11 @@ class Simulator:
             self.push(deliver, "deliver", s)
         self.push(land, "land", s)
         return s
+
+    def sortie_draws(self, rid: int, attempt: int) -> dict[str, float]:
+        g = np.random.default_rng([self._base_seed, rid, attempt])
+        a, b = self.scn.disruptions.abort_repair_min
+        return {"abort": g.random(), "turn_back": g.random(), "repair": g.uniform(a, b)}
 
     # --------------------------------------------------------------- main loop
     def run(self) -> DayResult:
@@ -234,7 +246,7 @@ class Simulator:
             ns = self.nests[s.nest]
             spec = scn.spec
             if s.aborted:
-                repair = self.rng.uniform(*scn.disruptions.abort_repair_min)
+                repair = self.sortie_draws(s.req, self._attempts[s.req] - 1)["repair"]
                 ns.drone_down_until[s.drone] = s.land + repair
                 ns.drone_free[s.drone] = s.land + repair
                 self.push(s.land + repair, "repaired", (s.nest, s.drone))

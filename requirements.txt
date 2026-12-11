@@ -1,0 +1,10 @@
+# pinned for the Streamlit Community Cloud demo
+numpy>=1.26
+pandas>=2.1
+ortools>=9.10
+pyyaml>=6.0
+streamlit>=1.35
+pydeck>=0.9
+plotly>=5.20
+matplotlib>=3.8
+-e .

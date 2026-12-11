@@ -1,0 +1,63 @@
+# Austin-area hospital & lab delivery network (synthetic).
+# Nest locations are real town centers; delivery sites are generated
+# deterministically from `sites.seed` and are NOT real facilities.
+name: Austin metro medical delivery (synthetic)
+
+horizon:
+  start_hour: 8     # operations 08:00-20:00 (daylight VLOS-style window)
+  end_hour: 20
+
+aircraft:
+  cruise_airspeed_ms: 25.0
+  battery_wh: 800.0
+  reserve_frac: 0.20
+  turnaround_min: 4.0
+  charge_power_w: 1000.0
+
+nests:
+  - {id: N1, name: "North nest (Round Rock)", lat: 30.5083, lon: -97.6789, drones: 4, packs: 6, chargers: 3}
+  - {id: C1, name: "Central nest (Downtown)", lat: 30.2747, lon: -97.7404, drones: 5, packs: 7, chargers: 4}
+  - {id: S1, name: "South nest (Buda)",       lat: 30.0852, lon: -97.8403, drones: 3, packs: 5, chargers: 2}
+
+sites:
+  seed: 7
+  count: 32
+  center: [30.30, -97.74]
+  core_radius_km: 24
+  max_radius_km: 52
+  rural_share: 0.22
+  coverage_km: 36   # every site within 36 km of some nest (~90% of still-air radius)
+  kinds:
+    hospital:    {label: "Hospital",    share: 0.30, demand_weight: 3.0}
+    clinic:      {label: "Clinic",      share: 0.35, demand_weight: 1.0}
+    urgent_care: {label: "Urgent Care", share: 0.20, demand_weight: 1.5}
+    lab:         {label: "Lab",         share: 0.15, demand_weight: 2.0}
+
+demand:
+  requests_per_day: 200
+  # relative intensity for each operating hour 08..19
+  hourly_profile: [0.7, 1.1, 1.3, 1.2, 1.0, 0.9, 1.1, 1.3, 1.2, 1.0, 0.8, 0.6]
+  priority_mix:
+    hospital:    {STAT: 0.30, URGENT: 0.40, ROUTINE: 0.30}
+    clinic:      {STAT: 0.05, URGENT: 0.30, ROUTINE: 0.65}
+    urgent_care: {STAT: 0.15, URGENT: 0.45, ROUTINE: 0.40}
+    lab:         {STAT: 0.00, URGENT: 0.20, ROUTINE: 0.80}
+
+weather:
+  mean_wind_ms: 4.5          # central Texas annual mean surface wind ~4-5 m/s
+  prevailing_to_deg: 0       # southerly flow (air moving north)
+  ar_phi: 0.7
+  hourly_sd_ms: 1.0
+  forecast_error_sd_ms: 1.5
+  storm_prob: 0.25           # chance of an afternoon convective no-fly hold
+  storm_window_min: [300, 600]
+  storm_duration_min: [30, 90]
+
+disruptions:
+  abort_prob: 0.015          # per sortie (sensor fault, airspace intrusion, ...)
+  abort_repair_min: [60, 120]
+  charger_fault_prob: 0.15   # per nest per day
+  charger_fault_min: [90, 240]
+
+planning:
+  wind_margin_ms: 2.0        # planner adds this to forecast wind speed

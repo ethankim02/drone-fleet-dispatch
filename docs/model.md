@@ -6,12 +6,12 @@
 |---|---|
 | $R$ | open delivery requests; request $r$ has release $a_r$, deadline $d_r = a_r + \text{SLA}_r$, weight $w_r$, payload $m_r$ |
 | $N$ | nests; nest $n$ has $D_n$ drones, $P_n$ battery packs, $C_n$ chargers |
-| $O \subseteq R \times N$ | options: $(r,n)$ is created only if the sortie is energy-feasible and can still meet $d_r$ |
+| $O \subseteq R \times N \times H$ | options: $(r,n,h)$, a sortie for $r$ from nest $n$ taking off in forecast hour $h$; created only if it is energy-feasible and can still meet $d_r$ |
 | $\tau_{rn}$ | sortie time, takeoff to back on the pad (min) |
 | $\delta_{rn}$ | takeoff to package on the ground (min) |
 | $\kappa_{rn}$ | recharge time for the energy the sortie uses: $E_{rn}/P_\text{chg} + \text{overhead}$ |
 | $\theta$ | drone turnaround (battery swap, payload load, preflight) |
-| $e_{rn}$ | earliest takeoff $=\max(a_r, \text{now})$; $\ell_{rn} = \min(d_r - \delta_{rn},\ H-1)$ latest takeoff |
+| $e_o, \ell_o$ | takeoff window of option $o$: the part of hour $h$ after $\max(a_r, \text{now})$ and no later than $d_r - \delta_o$ |
 
 All durations are rounded **up** to whole minutes, so an integer plan is always
 physically feasible.
@@ -28,14 +28,17 @@ using the forecast wind plus a planning margin. $\rho$ is the landing reserve (2
 Options that violate this are never generated, which keeps the CP model small.
 
 The forecast changes by the hour, and the solver chooses the takeoff minute.
-So durations, energy and recharge time of an option are taken from the
-**worst forecast hour inside its takeoff window** $[e_o, \ell_o]$, and the
-window is cut before the first hour in which the sortie would be infeasible.
-Whatever takeoff the solver picks, the plan is never optimistic about the
-forecast. (Reality can still be worse than the forecast: the simulator flies
-the *actual* wind, and the 2 m/s planning margin exists for that gap.)
+So a request gets **one option per nest and per forecast hour** in which it
+could take off, each with the durations, energy and recharge time of a sortie
+planned with that hour's wind. The windows of a request's options are
+disjoint and the solver picks at most one, so the plan matches the forecast
+exactly instead of assuming the worst hour of a long window. (Reality can
+still be worse than the forecast: the simulator flies the *actual* wind at
+takeoff, and the 2 m/s planning margin exists for that gap. It also keeps the
+takeoff-hour wind for the whole sortie; sorties last 10-35 minutes, so at most
+one hour boundary is crossed.)
 
-## Variables (per option $o = (r,n)$)
+## Variables (per option $o = (r,n,h)$)
 
 * $x_o \in \{0,1\}$: option chosen
 * $s_o \in [e_o, \ell_o]$: takeoff minute
@@ -47,7 +50,7 @@ the *actual* wind, and the 2 m/s planning margin exists for that gap.)
 
 ## Constraints
 
-$$\sum_{n} x_{rn} \le 1 \qquad \forall r$$
+$$\sum_{n,h} x_{rnh} \le 1 \qquad \forall r$$
 
 $$\textsf{Cumulative}(\{\text{drone}_o : o \in O_n\} \cup F^D_n,\ D_n),\quad
 \textsf{Cumulative}(\{\text{pack}_o\} \cup F^P_n,\ P_n),\quad
@@ -60,6 +63,12 @@ nest's first-come-first-served charging for them and reserves that charger time
 too. Without it, a re-plan double-books chargers and the plan is optimistic
 about when packs come back.
 
+A sortie in the air is seen the way a dispatcher sees it: as planned at
+takeoff (forecast wind plus margin, no abort). Its real landing time, energy
+and whether it turns back only become known at the landing event, which
+triggers a re-plan. A test flips the abort draw, landing time and energy of
+every sortie in the air and checks that the committed intervals do not change.
+
 **Why cumulative is exact here.** Drones (and packs, and chargers) at a nest are
 identical and every sortie returns to its own nest. For unit-demand intervals,
 "at most $k$ overlap at any instant" is equivalent to "the intervals can be
@@ -68,10 +77,24 @@ assigned to $k$ individual machines", because interval graphs are perfect
 numbers; `assign_units` recovers them afterwards with a greedy colouring that is
 optimal for interval graphs.
 
-**Protection level (optional).** With protection $\pi$, ROUTINE sorties get an
-extra cumulative with capacity $\max(D_n - \pi,\ |F^D_n|)$ for drones (same for
-packs). It keeps $\pi$ units free for STAT/URGENT demand that has not arrived
-yet: a booking limit, as in airline revenue management.
+**Protection level (optional).** With protection $\pi$, ROUTINE sorties may
+use at most $\max(0,\ L_n - |F^D_n(t)|)$ drones at any time $t$, where
+$L_n = D_n - \pi$ and $|F^D_n(t)|$ is the number of drones still committed at
+$t$ (same for packs). Every committed interval starts at the re-plan time, so
+$|F^D_n(t)|$ only falls over time, and the constraint is one more cumulative
+over the ROUTINE intervals plus the $L_n$ latest-ending committed ones, with
+capacity $L_n$. It keeps $\pi$ units free for STAT/URGENT demand that has not
+arrived yet: a booking limit, as in airline revenue management. (An earlier
+version raised the capacity to $|F_n|$ whenever every unit was busy, which
+switched protection off exactly when the nest was saturated; a test now covers
+that case.)
+
+The greedy Priority+Protect rule applies the same idea at launch time: a
+ROUTINE request may not take a nest's last $\pi$ free drones or ready packs
+unless it is within 15 minutes of its latest feasible takeoff. The
+nearest-nest rule waits for its nearest nest until 5 minutes before the latest
+takeoff from there, then borrows the nest that delivers earliest. Neither
+slack was tuned.
 
 ## Objective
 
@@ -96,7 +119,7 @@ so a small relative gap can hide a large gap on the waiting-time term.
 For the value-of-information experiment the model is also solved with the
 objective $\max \sum_o w_r x_o$ alone. Its proven bound divided by
 $\sum_r w_r$ is an **upper bound on priority-weighted service** for the
-planning model (integer minutes, worst-hour wind per window), which is the
+planning model (integer minutes, hourly forecast wind), which is the
 honest yardstick for "how far from optimal is real-time dispatch".
 
 ## Rolling horizon
@@ -107,10 +130,18 @@ charger fault, drone back from inspection). Only sorties whose takeoff time has
 come are executed; everything else is re-planned with the newest information.
 The previous plan is passed as a solution hint, which keeps consecutive plans
 stable and makes CP-SAT start from a good incumbent. Each re-solve gets a
-budget of 0.5 units of CP-SAT *deterministic* time (about 0.1-0.3 s of wall
+budget of 0.5 units of CP-SAT *deterministic* time (about 0.3-1 s of wall
 time on one core) rather than a wall-clock limit, so every run is reproducible
 bit for bit on any machine.
 
 The planner never reads the weather-hold schedule. Decisions are only taken
 outside holds; when a hold lifts, that event triggers a fresh plan. A test
 checks that the first plan of a day is identical with and without the storm.
+
+## Statistics
+
+Every policy runs on the same simulated days with common random numbers:
+demand, weather, charger faults and each sortie's abort draw (keyed by request
+and attempt) are identical across policies. Differences are reported as
+paired means over days with a 95% Student-t interval ($n-1$ degrees of
+freedom).

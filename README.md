@@ -15,80 +15,104 @@ else in the queue?*
 1. **The greedy "STAT first" rule loses because of where it flies from, not
    what it flies first.** It launches from whichever nest has a drone and a
    charged pack *right now*, so 47% of its sorties come from a farther nest,
-   +6.3 km each way. Longer flights keep packs off the shelf longer (flight +
-   recharge), which starves the next request. ROUTINE on-time falls to 73%.
-2. **The optimizer found the fix, and the fix is one rule.** CP-SAT rolling
-   beats the Priority rule on all 30 days (+10.9 pts on-time, +4.4 pts
-   weighted service). Adding one line to the Priority rule, *fly from the
-   nearest nest unless waiting would miss the deadline*, recovers the same
-   weighted service (95.9% vs 95.8%, difference not significant) with 14 pts
-   less drone utilization and zero landings below the battery reserve.
-3. **What the optimizer still adds** is about +1.4 pts of on-time deliveries
-   (+3.4 pts on ROUTINE) on a normal day by coordinating across nests.
-   That is the case for running it: as a planner on hard days, and as the tool
-   that tells you which simple rule to deploy.
-4. **Holding capacity back for STAT orders does not pay at this load.** A
-   protection level (ROUTINE may not take a nest's last drone or pack) moves
-   STAT on-time by only +0.9 ± 0.8 pts and costs 5.7 pts of ROUTINE.
+   each one 13 km longer each way than flying from the nearest nest. Longer
+   flights keep packs off the shelf longer (flight + recharge), which starves
+   the next request. ROUTINE on-time falls to 73%.
+2. **The optimizer found the fix, and most of the fix is one rule.** CP-SAT
+   rolling beats the Priority rule on all 30 days (+11.4 pts on-time, +4.7
+   pts weighted service). Adding one line to the Priority rule, *fly from the
+   nearest nest unless waiting would miss the deadline*, gets the same
+   weighted service (95.9% vs 96.1%, difference +0.2 ± 0.6 pts, 14 days each
+   way) with 5.9 pts less drone utilization and no landings below the
+   battery reserve.
+3. **What the optimizer still adds** is +1.9 pts of on-time deliveries
+   (+4.2 pts on ROUTINE, better on 22 of 30 days) by coordinating across
+   nests. That is the case for running it: as the planner, and as the tool
+   that tells you which simple rule to deploy where it can't run.
+4. **Holding capacity back for STAT orders is a trade, not a free win.** A
+   protection level (ROUTINE may not take a nest's last drone or pack) buys
+   +1.4 pts of STAT on-time and costs 7.7 pts of ROUTINE. At a 10:1 weight
+   the two cancel (weighted service −0.1 ± 0.5 pts); protecting two units
+   costs 29 pts of ROUTINE for +1.9 pts of STAT. Worth it only if a late
+   STAT is valued at well over ten late ROUTINE orders.
 
 ![schedule](docs/figures/schedule_example.png)
 
-*Day 7 of the benchmark, picked because its gap between the two policies is
-the median of the 30 days. Same requests, same aborts; the optimizer flies
-shorter sorties from the right nest and finishes 32 more requests on time.*
+*Day 17 of the benchmark, picked automatically because its gap between the
+two policies is the median of the 30 days. Same requests, same aborts: the
+Priority rule leaves 30 of 233 requests late or missed, the optimizer 1. Day 17
+had no storm; storm days are in the dashboard.*
 
 ## Results
 
 30 simulated operating days (08:00-20:00, ~240 requests/day, 12 drones,
 3 nests). Every policy sees the **same** demand, weather, charger faults and
-in-flight aborts (common random numbers, keyed by request).
+in-flight aborts (common random numbers, keyed by request and attempt).
 
-| Policy | On time, all | STAT (30 min SLA) | ROUTINE (180 min) | Priority-weighted service | p95 request→delivery | Drone utilization | Landings below 20% reserve (30 days) |
+| Policy | On time, all | STAT (30 min SLA) | ROUTINE (180 min) | Priority-weighted service | p95 request→delivery (delivered, incl. late) | Drone utilization | Landings below 20% reserve (30 days) |
 |---|---|---|---|---|---|---|---|
 | FIFO | 83.4% | 38.7% | 99.1% | 64.3% | 65 min | 69% | 9 |
 | Priority (STAT first, then earliest deadline) | 85.3% | 91.1% | 73.2% | 91.5% | 159 min | 70% | 5 |
-| **Priority + nearest nest** (one-line rule) | 94.8% | **95.0%** | 91.9% | **95.9%** | 113 min | **57%** | **0** |
-| **CP-SAT rolling** | **96.1%** | 94.1% | **95.4%** | 95.8% | **109 min** | 63% | 3 |
-| CP-SAT rolling + protection level | 93.9% | 95.0% | 89.7% | 95.8% | 119 min | 62% | 1 |
+| **Priority + nearest nest** (one-line rule) | 94.8% | 95.0% | 91.9% | 95.9% | 113 min | 57% | 0 |
+| **CP-SAT rolling** | 96.7% | 94.2% | 96.1% | 96.1% | 102 min | 62% | 1 |
 
-Paired differences over the same 30 days (mean ± 95% CI):
+FIFO's short p95 is not a win: it lets 61% of STAT orders expire undelivered,
+and undelivered orders have no delivery time. Misses are in the on-time columns.
 
-| Comparison | On time, all | Weighted service | ROUTINE on time | p95 wait | Days better |
+Paired differences over the same 30 days (mean ± 95% t-interval; the last
+column counts days on the *on-time* metric):
+
+| Comparison | On time, all | Weighted service | ROUTINE on time | p95 wait | Days better / equal / worse (on time) |
 |---|---|---|---|---|---|
-| CP-SAT rolling − Priority | +10.9 ± 1.4 pts | +4.4 ± 0.7 pts | +22.1 ± 3.3 pts | −49 ± 17 min | 30 of 30 |
-| Nearest nest − Priority | +9.5 ± 1.6 pts | +4.5 ± 0.7 pts | +18.7 ± 3.7 pts | −46 ± 12 min | 29 of 30 |
-| CP-SAT rolling − Nearest nest | +1.4 ± 1.0 pts | −0.1 ± 0.7 pts | +3.4 ± 1.9 pts | −4 ± 14 min | 19 better, 9 worse |
-| Protection − CP-SAT rolling | −2.2 ± 0.8 pts | −0.0 ± 0.5 pts | −5.7 ± 1.9 pts | +10 ± 5 min | 3 better, 22 worse |
+| CP-SAT rolling − Priority | +11.4 ± 1.6 pts | +4.7 ± 0.8 pts | +22.9 ± 3.6 pts | −57 ± 16 min | 30 / 0 / 0 |
+| Nearest nest − Priority | +9.5 ± 1.7 pts | +4.5 ± 0.8 pts | +18.7 ± 3.8 pts | −46 ± 12 min | 29 / 1 / 0 |
+| CP-SAT rolling − Nearest nest | +1.9 ± 1.1 pts | +0.2 ± 0.6 pts | +4.2 ± 2.3 pts | −11 ± 13 min | 22 / 3 / 5 |
 
 ![policy comparison](docs/figures/policy_comparison.png)
 
-**Why the protection level fails here.** It only helps when a STAT order
-arrives at a nest with nothing left *and* no other nest can reach the site in
-time. With three overlapping nests that is rare, so the reserved unit mostly
-sits idle while ROUTINE orders wait. It may pay off in a sparser network.
+**Protection levels.** Same 30 days, each row against the same policy
+without protection:
+
+| Change | STAT on time | URGENT on time | ROUTINE on time | Weighted service | p95 wait |
+|---|---|---|---|---|---|
+| CP-SAT rolling, protect 1 unit | +1.4 ± 1.2 pts | +0.3 ± 0.4 pts | −7.7 ± 2.4 pts | −0.1 ± 0.5 pts | +24 ± 8 min |
+| CP-SAT rolling, protect 2 units | +1.9 ± 1.1 pts | +0.5 ± 0.4 pts | −29.2 ± 3.1 pts | −2.5 ± 0.6 pts | +60 ± 18 min |
+| Priority rule, protect 1 unit | +2.0 ± 1.2 pts | +0.9 ± 0.5 pts | −8.4 ± 2.0 pts | +0.3 ± 0.5 pts | +12 ± 5 min |
+
+A reserved unit only helps when a STAT order arrives at a nest with nothing
+left *and* no other nest can reach the site in time. With three overlapping
+nests that is rare, so the reserved unit mostly sits idle while ROUTINE orders
+wait. A sparser network, or a STAT weight well above 10, would change the
+answer.
 
 **Safety margin.** Plans never go below the 20% landing reserve, but the
 simulator flies the *actual* wind, which can be stronger than the forecast
-plus the 2 m/s planning margin. Over 30 days that happened on 0-9 of the 6,000-7,000
-sorties each policy flew, lowest landing charge 18.1%. Shorter flights are the best
-protection, which is another point for the nearest-nest rule.
+plus the 2 m/s planning margin. Over 30 days that happened on 0-9 of the
+6,000-7,000 sorties each policy flew, lowest landing charge 18.1% (FIFO).
+Shorter flights are the best protection: the two policies that fly from the
+nearest nest had 0 and 1.
 
 **How much is left on the table?** On days without storms, aborts, charger
 faults or forecast error (10 days, every policy planning with the true wind),
-rolling CP-SAT delivers 98.2% on time and 98.6% weighted service, the
-nearest-nest rule 97.1% and 98.4%. On a clean day there is at most about
-1.5 pts left for any policy to win; disruptions, and the planning margin they
-force, cost about 3 pts of weighted service.
+rolling CP-SAT delivers 98.8% on time and 98.9% weighted service, the
+nearest-nest rule 97.1% and 98.4%, the Priority rule 88.5% and 94.0%. On a
+clean day there is at most about 1 pt left for any policy to win, so
+disruptions, and the planning margin they force, cost about 3 pts of
+weighted service. On one of the ten days CP-SAT also proved that no plan in
+the model can beat 98.7% weighted service, and rolling CP-SAT reached it.
 
 I also tried a whole-day "hindsight" model that knows every request at 08:00.
-With 60 s of solver time it stops 2-22% short of its own bound, and its plan
-does *worse* than re-planning every 10 minutes (90.1% weighted service).
-Solving many small problems as information arrives is what keeps this
-tractable, and CP-SAT could not prove a weighted-service bound below 100% on
-9 of 10 days, so I report the clean-day results as the yardstick instead of a
-bound.
+It does *worse* than re-planning every 10 minutes (92.3% weighted service,
+stopping 1-20% short of its own bound after 60 s). The reason is rounding:
+the model rounds every duration up to whole minutes, so the schedule the
+real-time policy actually flew is not feasible in it (checked by fixing CP-SAT
+to that schedule). On one test day the rounded schedule needs 8 battery packs
+at a nest that has 7. The whole-day model has to start from scratch on about
+1,400 options, and within a minute it cannot find a comparable plan. Solving
+small problems as information arrives is what keeps this tractable, so I use
+the clean-day results above as the yardstick instead of the hindsight plan.
 
-![clean days](docs/figures/value_of_information.png)
+![clean days](docs/figures/clean_days.png)
 
 ## The scenario
 
@@ -126,9 +150,10 @@ bound.
 
 Full formulation: **[docs/model.md](docs/model.md)**. In short:
 
-* One option per feasible (request, nest) pair. Durations and energy come
-  from the worst forecast hour in the option's takeoff window, and options
-  that would land below the 20% reserve or miss the SLA are never created.
+* One option per feasible (request, nest, forecast hour of takeoff), each
+  with that hour's durations and energy, at most one chosen per request.
+  Options that would land below the 20% reserve or miss the SLA are never
+  created.
 * Each chosen option occupies three optional intervals: **drone**
   [takeoff, landing + turnaround), **charger** [charge start, + recharge time),
   and **pack** [takeoff, end of recharge). The recharge may wait for a free
@@ -140,8 +165,10 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
   with a serving bonus larger than any SLA so the objective is lexicographic in
   one solve. Deadlines are hard.
 * Re-solved every 10 min and on every STAT/URGENT arrival or disruption, with
-  the previous plan as a warm start. Charger time that packs still in the air
-  will need is reserved. Only sorties whose takeoff time has come are executed.
+  the previous plan as a warm start. Only sorties whose takeoff time has come
+  are executed. A sortie in the air is planned around as it was planned at
+  takeoff; the planner learns its real landing time, energy and any abort
+  when it lands, and reserves the charger time its pack will need.
 * Each solve gets a fixed CP-SAT *deterministic* time budget instead of a
   wall-clock limit, so every number in this README reproduces exactly.
 
@@ -162,17 +189,22 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
   the landing reserve.
 * Storm holds, aborts and charger faults are never forecast; the planner learns
   of them when they happen.
+* The simulator keeps the takeoff-hour wind for the whole sortie (10-35 min),
+  and a faulty charger finishes the pack already on it before going down.
+* The two slack parameters (nearest-nest rule waits until 5 min before its
+  latest takeoff, greedy protection gives way 15 min before) were set once and
+  not tuned.
 
 ## Run it
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-make install                            # pinned versions from requirements.txt
+make install                            # pinned versions (requirements-dev.txt)
 
-make test                               # 38 tests, ~2.5 min
+make test                               # 44 tests, ~3 min
 make quick                              # 3-day benchmark, ~3 min, results/quick.csv
-streamlit run app/streamlit_app.py      # interactive dashboard
-make results                            # every experiment and figure (~90 min on 4 cores)
+streamlit run app/streamlit_app.py      # dashboard; the default day is precomputed
+make results                            # every experiment and figure (~3 h on 4 cores)
 ```
 
 The dashboard lets you pick a day, change demand, wind and the fleet at each
@@ -193,7 +225,8 @@ src/dronedispatch/
   policies.py      FIFO, Priority, nearest-nest rule, rolling CP-SAT, plan replay
   metrics.py       KPIs
   experiments.py   Monte Carlo runner, hindsight plan, paired CIs
-scripts/           benchmark, hindsight, sensitivity, figures
-app/               Streamlit dashboard
-tests/             model, simulator and invariant tests
+scripts/           benchmark, hindsight, sensitivity, figures, dashboard cache
+results/           every CSV the README numbers come from
+app/               Streamlit dashboard (+ precomputed default view in app/cache)
+tests/             model, simulator, invariant and reproducibility tests
 ```

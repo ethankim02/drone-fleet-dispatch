@@ -109,17 +109,14 @@ def sensitivity():
 
 
 def value_of_information():
+    """Clean days: how much is left for any policy to win once disruptions are gone."""
     df = pd.read_csv(RES / "hindsight.csv")
-    pols = [p for p in POLICY_ORDER if p in set(df.policy)]
+    pols = [p for p in POLICY_ORDER if p in set(df.policy) and p != "Hindsight CP-SAT"]
     fig, ax = plt.subplots(figsize=(9, 3.8))
     _bars(ax, df, ["sla_STAT", "sla_ROUTINE", "sla_rate", "weighted_service"],
           ["STAT on time", "ROUTINE on time", "All on time", "Weighted service"], pols)
-    ub = df[df.policy == "Hindsight CP-SAT"].ub_weighted_service.mean()
-    if ub < 0.999:   # only draw a bound that says something
-        ax.plot([2.6, 3.4], [ub, ub], color=TEXT, linewidth=1.5, linestyle="--")
-        ax.text(3.4, ub + 0.015, f"upper bound {ub:.1%}", ha="right", va="bottom", fontsize=8, color=TEXT)
-    ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds, true wind for every policy): "
-                 "how much does knowing the day's demand in advance buy?", loc="left", color=TEXT, fontsize=10)
+    ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds, every policy plans with the true wind)",
+                 loc="left", color=TEXT, fontsize=10)
     ax.legend(ncol=len(pols), loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=8)
     fig.savefig(FIG / "value_of_information.png")
     plt.close(fig)
@@ -127,7 +124,7 @@ def value_of_information():
 
 def network_map(cfg):
     scn = make_scenario(cfg, seed=0)
-    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    fig, ax = plt.subplots(figsize=(8, 6.5))
     r = max_radius_km(scn.spec, 2.0)
     kinds = {"hospital": ("#ec4647", "Hospital"), "clinic": ("#008a17", "Clinic"),
              "urgent_care": ("#6a4ce2", "Urgent care"), "lab": ("#666666", "Lab")}
@@ -135,14 +132,16 @@ def network_map(cfg):
         ring = np.array([offset_point(n.lat, n.lon, r * 1000, b) for b in np.linspace(0, 360, 120)])
         ax.plot(ring[:, 1], ring[:, 0], color=MUTED, linewidth=1, linestyle="--")
         ax.scatter(n.lon, n.lat, marker="s", s=90, color=TEXT, zorder=3)
+        # labels sit east of the service area with a leader line, so they never cover a site
         ax.annotate(f"{n.name}\n{n.drones} drones · {n.packs} packs · {n.chargers} chargers", (n.lon, n.lat),
-                    xytext=(9, -6), textcoords="offset points", fontsize=8, color=TEXT, zorder=1,
-                    bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor="none", alpha=0.7))
+                    xytext=(-97.28, n.lat), textcoords="data", fontsize=8, color=TEXT, va="center",
+                    arrowprops=dict(arrowstyle="-", color=MUTED, linewidth=0.8, shrinkA=0, shrinkB=5))
     for k, (c, lab) in kinds.items():
         s = [x for x in scn.sites if x.kind == k]
         ax.scatter([x.lon for x in s], [x.lat for x in s], s=[25 + 15 * x.weight for x in s], color=c, label=lab,
                    edgecolor="white", linewidth=0.8, zorder=2)
     ax.set_aspect(1 / np.cos(np.radians(30.3)))
+    ax.set_xlim(right=-96.75)
     ax.set_xlabel("longitude")
     ax.set_ylabel("latitude")
     ax.legend(loc="lower right", fontsize=8)
@@ -152,8 +151,19 @@ def network_map(cfg):
     plt.close(fig)
 
 
-def schedule_example(cfg, seed=4):
-    """Same storm day under the Priority rule and the optimizer."""
+def median_day() -> int:
+    """The benchmark day whose CP-SAT vs Priority on-time gain is closest to
+    the median gain, so the hero figure shows a typical day, not a lucky one."""
+    df = pd.read_csv(RES / "benchmark.csv")
+    a = df[df.policy == "CP-SAT rolling"].set_index("seed").sla_rate
+    b = df[df.policy == "Priority"].set_index("seed").sla_rate
+    d = a - b
+    return int((d - d.median()).abs().idxmin())
+
+
+def schedule_example(cfg, seed=None):
+    """One typical day under the Priority rule and the optimizer."""
+    seed = median_day() if seed is None else seed
     scn = make_scenario(cfg, seed=seed)
     fig, axes = plt.subplots(2, 1, figsize=(12, 6.5), sharex=True)
     for ax, pol in zip(axes, [PriorityGreedy(), RollingCPSAT(time_limit_s=0.5)]):
@@ -170,10 +180,13 @@ def schedule_example(cfg, seed=4):
         missed = sum(1 for r in scn.requests if res.outcome.get(r.id) != "served")
         stat_miss = sum(1 for r in scn.requests if r.priority.value == "STAT" and res.outcome.get(r.id) != "served")
         ax.set_yticks(range(len(units)), [f"{n} #{i + 1}" for n, i in units], fontsize=7)
-        ax.set_title(f"{res.policy}: {missed} requests late or missed ({stat_miss} STAT)", loc="left", color=TEXT, fontsize=10)
+        ax.set_title(f"{res.policy}: {missed} of {len(scn.requests)} requests late or missed ({stat_miss} STAT)",
+                     loc="left", color=TEXT, fontsize=10)
         ax.grid(axis="y", visible=False)
     ticks = np.arange(0, scn.horizon + 1, 120)
     axes[1].set_xticks(ticks, [scn.clock(t) for t in ticks])
+    fig.suptitle(f"A typical benchmark day (seed {seed}): one row per drone, one bar per sortie (takeoff to landing)",
+                 x=0.01, ha="left", color=TEXT, fontsize=10)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in PRIORITY_HEX.values()] + [plt.Rectangle((0, 0), 1, 1, color="#9c9c9c")]
     axes[0].legend(handles, list(PRIORITY_HEX) + ["aborted"], ncol=4, loc="upper right", bbox_to_anchor=(1, 1.25), fontsize=8)
     fig.tight_layout()

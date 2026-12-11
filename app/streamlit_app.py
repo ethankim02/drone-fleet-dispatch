@@ -285,7 +285,7 @@ with tab_exp:
     for name, caption in [
         ("policy_comparison.png", "Monte Carlo benchmark under disruptions (mean and 95% CI over simulated days)."),
         ("sensitivity.png", "One-at-a-time sensitivity."),
-        ("value_of_information.png", "Real-time policies vs a hindsight plan that knows the whole day in advance, with a proven upper bound."),
+        ("value_of_information.png", "The same policies on disruption-free days: what is left for any policy to win."),
     ]:
         p = ROOT / "docs/figures" / name
         if p.exists():

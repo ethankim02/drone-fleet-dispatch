@@ -24,6 +24,6 @@ if __name__ == "__main__":
     out = Path(a.out)
     out.parent.mkdir(exist_ok=True)
     df.to_csv(out, index=False)
-    cols = ["sla_rate", "weighted_service", "sla_STAT", "sla_URGENT", "sla_ROUTINE", "p95_min", "drone_utilization", "share_not_nearest", "reserve_breaches"]
+    cols = ["sla_rate", "weighted_service", "sla_STAT", "sla_URGENT", "sla_ROUTINE", "p95_min", "drone_utilization", "share_not_nearest", "extra_km_when_not_nearest", "reserve_breaches"]
     print(df.groupby("policy")[cols].mean().round(3).to_string())
     print(f"wrote {out} in {time.time() - t0:.0f}s")

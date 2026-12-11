@@ -18,14 +18,16 @@ from dronedispatch.scenario import load_config, make_scenario
 from dronedispatch.simulation import simulate
 
 ROOT = Path(__file__).resolve().parents[1]
+# protection levels only matter when disruptions take capacity away
+CLEAN_DAY_POLICIES = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling"]
 
 
 def one_seed(args):
     cfg, seed, time_limit = args
     scn = replace(make_scenario(cfg, seed=seed, disruptions=False), wind_margin_ms=0.0)
     rows = []
-    for name, make in POLICIES.items():
-        k = kpis(simulate(scn, make()))
+    for name in CLEAN_DAY_POLICIES:
+        k = kpis(simulate(scn, POLICIES[name]()))
         k["policy"] = name
         rows.append(k)
     day, info = hindsight(scn, time_limit)

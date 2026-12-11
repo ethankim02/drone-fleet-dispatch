@@ -34,9 +34,12 @@ def kpis(res: DayResult) -> dict:
         rs = [r for r in reqs if r.priority.value == pr]
         ok = [r for r in rs if res.outcome.get(r.id) == "served"]
         out[f"sla_{pr}"] = len(ok) / len(rs) if rs else math.nan
-        waits = [res.deliver_time[r.id] - r.release for r in ok]
+        waits = [res.deliver_time[r.id] - r.release for r in rs if r.id in res.deliver_time]
         out[f"p95_min_{pr}"] = float(np.percentile(waits, 95)) if waits else math.nan
-    waits = [res.deliver_time[r.id] - r.release for r in served]
+    # request -> delivery over every delivered request, late ones included
+    # (counting only on-time deliveries would reward a policy for letting
+    # its slowest orders go late); never-delivered requests are in `missed`
+    waits = [res.deliver_time[r.id] - r.release for r in reqs if r.id in res.deliver_time]
     out["mean_min"] = float(np.mean(waits)) if waits else math.nan
     out["p95_min"] = float(np.percentile(waits, 95)) if waits else math.nan
     flown = [s for s in res.sorties]
@@ -57,6 +60,8 @@ def kpis(res: DayResult) -> dict:
     out["mean_km"] = float(np.mean([s.distance_km for s in flown])) if flown else math.nan
     out["extra_km_vs_nearest"] = float(np.mean(extra)) if extra else math.nan
     out["share_not_nearest"] = float(np.mean([e > 0.5 for e in extra])) if extra else math.nan
+    far = [e for e in extra if e > 0.5]
+    out["extra_km_when_not_nearest"] = float(np.mean(far)) if far else 0.0
     out["solver_calls"] = res.solver_calls
     out["solver_s"] = res.solver_time_s
     return out

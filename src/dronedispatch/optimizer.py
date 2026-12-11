@@ -134,7 +134,8 @@ def build_options(scn: Scenario, requests: list[Request] | tuple[Request, ...], 
             if not p.feasible:
                 continue
             deliver = math.ceil(p.delivery_offset_min(spec))
-            ls = r.deadline - deliver
+            # meet the deadline, and take off before operations close
+            ls = min(r.deadline - deliver, scn.horizon - 1)
             if ls < es:
                 continue
             opts.append(Option(

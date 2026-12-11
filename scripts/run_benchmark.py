@@ -1,0 +1,28 @@
+"""Monte Carlo policy benchmark under disruptions.
+
+    python scripts/run_benchmark.py --seeds 30
+"""
+import argparse
+import time
+from pathlib import Path
+
+from dronedispatch.experiments import POLICIES, run_grid
+from dronedispatch.scenario import load_config
+
+ROOT = Path(__file__).resolve().parents[1]
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=ROOT / "configs/austin_medical.yaml")
+    ap.add_argument("--seeds", type=int, default=30)
+    ap.add_argument("--processes", type=int, default=4)
+    a = ap.parse_args()
+    cfg = load_config(a.config)
+    t0 = time.time()
+    df = run_grid(cfg, range(a.seeds), [({}, {})], POLICIES.keys(), a.processes)
+    out = ROOT / "results/benchmark.csv"
+    out.parent.mkdir(exist_ok=True)
+    df.to_csv(out, index=False)
+    cols = ["sla_rate", "weighted_service", "sla_STAT", "sla_URGENT", "sla_ROUTINE", "p95_min", "drone_utilization"]
+    print(df.groupby("policy")[cols].mean().round(3).to_string())
+    print(f"wrote {out} in {time.time() - t0:.0f}s")

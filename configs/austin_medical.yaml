@@ -34,7 +34,7 @@ sites:
     lab:         {label: "Lab",         share: 0.15, demand_weight: 2.0}
 
 demand:
-  requests_per_day: 200
+  requests_per_day: 240   # a busy day: the fleet runs at ~65% utilization
   # relative intensity for each operating hour 08..19
   hourly_profile: [0.7, 1.1, 1.3, 1.2, 1.0, 0.9, 1.1, 1.3, 1.2, 1.0, 0.8, 0.6]
   priority_mix:

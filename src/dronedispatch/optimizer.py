@@ -131,55 +131,49 @@ def planning_wind(scn: Scenario, t: float) -> Wind:
     return Wind(f.speed_ms + scn.wind_margin_ms, f.to_deg)
 
 
-def _window_plan(scn: Scenario, n, site, payload_kg: float, es: int, last: int):
-    """Worst case, over every forecast hour the takeoff could fall in, of the
-    sortie planned with the planning wind. Returns (plan, cutoff): the plan
-    with the longest delivery offset and the last takeoff minute before the
-    first hour in which the sortie would be infeasible."""
-    spec = scn.spec
-    worst, cutoff = None, last
-    hours = [es] + [h * 60 for h in range(es // 60 + 1, last // 60 + 1)]
-    for t in hours:
-        p = plan_sortie(n.latlon, site.latlon, payload_kg, planning_wind(scn, t), spec)
-        if not p.feasible:
-            cutoff = t - 1
-            break
-        if worst is None or p.delivery_offset_min(spec) > worst.delivery_offset_min(spec):
-            worst = p
-    return worst, cutoff
+def _hour_blocks(es: int, last: int) -> list[tuple[int, int]]:
+    """Split takeoff minutes [es, last] at forecast-hour boundaries."""
+    starts = [es] + [h * 60 for h in range(es // 60 + 1, last // 60 + 1)]
+    ends = [b - 1 for b in starts[1:]] + [last]
+    return list(zip(starts, ends))
 
 
 def build_options(scn: Scenario, requests: list[Request] | tuple[Request, ...], now: int = 0) -> list[Option]:
-    """One option per (request, nest). Wind changes by the hour, so durations
-    and energy are taken from the worst forecast hour inside the option's
-    takeoff window; whatever takeoff the solver picks, the plan is never
-    optimistic about the forecast."""
+    """One option per (request, nest, forecast hour of takeoff). The wind
+    forecast changes by the hour, so each option carries the durations and
+    energy of a sortie that takes off in that hour, planned with that hour's
+    wind plus the margin. The solver picks at most one option per request,
+    which keeps the plan exact with respect to the forecast instead of
+    planning every takeoff with the worst hour of a long window."""
     spec = scn.spec
     opts: list[Option] = []
     for r in requests:
         site = scn.site(r.site_id)
-        es = max(r.release, now)
+        es0 = max(r.release, now)
+        last = min(r.deadline, scn.horizon - 1)
+        if last < es0:
+            continue
         for n in scn.nests:
-            p, cutoff = _window_plan(scn, n, site, r.payload_kg, es, min(r.deadline, scn.horizon - 1))
-            if p is None:
-                continue
-            deliver = math.ceil(p.delivery_offset_min(spec))
-            # meet the deadline, and take off before operations close
-            ls = min(r.deadline - deliver, scn.horizon - 1, cutoff)
-            if ls < es:
-                continue
-            opts.append(Option(
-                req=r.id, nest=n.id, es=es, ls=ls,
-                sortie=math.ceil(p.sortie_minutes(spec)),
-                deliver=deliver,
-                turnaround=math.ceil(spec.turnaround_min),
-                charge=math.ceil(spec.charge_minutes(p.energy_wh)),
-                energy_wh=p.energy_wh,
-                landing_soc=p.landing_soc,
-                weight=r.weight,
-                release=r.release,
-                priority=r.priority.value,
-            ))
+            for es, end in _hour_blocks(es0, last):
+                p = plan_sortie(n.latlon, site.latlon, r.payload_kg, planning_wind(scn, es), spec)
+                if not p.feasible:
+                    continue
+                deliver = math.ceil(p.delivery_offset_min(spec))
+                ls = min(end, r.deadline - deliver)    # meet the deadline
+                if ls < es:
+                    continue
+                opts.append(Option(
+                    req=r.id, nest=n.id, es=es, ls=ls,
+                    sortie=math.ceil(p.sortie_minutes(spec)),
+                    deliver=deliver,
+                    turnaround=math.ceil(spec.turnaround_min),
+                    charge=math.ceil(spec.charge_minutes(p.energy_wh)),
+                    energy_wh=p.energy_wh,
+                    landing_soc=p.landing_soc,
+                    weight=r.weight,
+                    release=r.release,
+                    priority=r.priority.value,
+                ))
     return opts
 
 
@@ -194,6 +188,7 @@ def solve(
     seed: int = 0,
     protect: int = 0,
     objective: str = "service_then_wait",
+    fix_hint: bool = False,
 ) -> PlanResult:
     """Solve the dispatch model over `options`.
 
@@ -206,6 +201,8 @@ def solve(
     objective: "service_then_wait" (default) or "service", which maximises
     weighted on-time deliveries only; its bound / total weight is then an
     upper bound on weighted service for the planning model.
+    fix_hint: fix every hinted variable to its hint (used to check that a
+    warm start is a feasible schedule of this model).
     protect: protection level. ROUTINE sorties may never hold more than
     (capacity - protect) drones or packs at a nest, so `protect` units stay
     available for STAT/URGENT demand that has not arrived yet (the same idea
@@ -225,13 +222,13 @@ def solve(
     by_req: dict[int, list[int]] = {}
 
     for k, o in enumerate(options):
-        xk = m.NewBoolVar(f"x_{o.req}_{o.nest}")
-        sk = m.NewIntVar(o.es, o.ls, f"s_{o.req}_{o.nest}")
-        ck = m.NewIntVar(o.es + o.sortie, horizon_end, f"c_{o.req}_{o.nest}")
+        xk = m.NewBoolVar(f"x_{k}")
+        sk = m.NewIntVar(o.es, o.ls, f"s_{k}")
+        ck = m.NewIntVar(o.es + o.sortie, horizon_end, f"c_{k}")
         m.Add(ck >= sk + o.sortie).OnlyEnforceIf(xk)
-        pack_end = m.NewIntVar(o.es + o.sortie + o.charge, horizon_end + o.charge, f"pe_{o.req}_{o.nest}")
+        pack_end = m.NewIntVar(o.es + o.sortie + o.charge, horizon_end + o.charge, f"pe_{k}")
         m.Add(pack_end == ck + o.charge)
-        pack_size = m.NewIntVar(o.sortie + o.charge, horizon_end, f"ps_{o.req}_{o.nest}")
+        pack_size = m.NewIntVar(o.sortie + o.charge, horizon_end, f"ps_{k}")
         drone_iv[o.nest].append(m.NewOptionalFixedSizeIntervalVar(sk, o.sortie + o.turnaround, xk, f"d_{k}"))
         chg_iv[o.nest].append(m.NewOptionalFixedSizeIntervalVar(ck, o.charge, xk, f"c_{k}"))
         pack_iv[o.nest].append(m.NewOptionalIntervalVar(sk, pack_size, pack_end, xk, f"p_{k}"))
@@ -266,11 +263,15 @@ def solve(
             routine = {"drones": routine_drone, "packs": routine_pack}.get(name, {}).get(n.id, [])
             if protect > 0 and routine:
                 lim = max(cap[name] - protect, 0)
-                # committed units count against the limit too, so the
-                # protected units are really free when STAT demand shows up;
-                # the limit never drops below what is already committed, which
-                # keeps the model feasible when a nest is already busy
-                m.AddCumulative(routine + fx_ivs, [1] * (len(routine) + len(fx_ivs)), max(lim, len(fx_ivs)))
+                # ROUTINE may use at most max(0, lim - committed(tau)) units
+                # at any time tau. Every committed drone/pack interval starts
+                # at `now`, so committed(tau) is non-increasing and keeping
+                # only the `lim` latest-ending ones gives exactly
+                # routine(tau) + min(lim, committed(tau)) <= lim,
+                # which is always feasible for the committed work itself.
+                keep = sorted(fx, key=lambda ab: ab[1])[-lim:] if lim > 0 else []
+                cap_ivs = routine + fixed_ivs(keep, f"fxr_{name}_{n.id}")
+                m.AddCumulative(cap_ivs, [1] * len(cap_ivs), lim)
 
     # Objective: serve value minus weighted wait, with
     #   wait = (takeoff - es) + (es - release) + deliver   for the chosen option.
@@ -305,6 +306,7 @@ def solve(
     # parallel search is only reproducible when the workers are interleaved
     solver.parameters.interleave_search = workers > 1
     solver.parameters.random_seed = seed
+    solver.parameters.fix_variables_to_their_hinted_value = fix_hint
     status = solver.Solve(m)
 
     out: dict[int, Assignment] = {}

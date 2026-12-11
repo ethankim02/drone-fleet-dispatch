@@ -90,3 +90,25 @@ def test_assign_units_colours_intervals():
                 assert e1 <= s2 or e2 <= s1
     with pytest.raises(ValueError):
         assign_units(ivs, 2)
+
+
+def test_protection_still_binds_when_every_drone_is_busy(cfg):
+    # 3 drones, protect 1: ROUTINE may hold at most 2 minus what is committed.
+    # All three drones are out until 30, 40 and 50, so ROUTINE may only take
+    # off once two of them are back (at 40), not as soon as the first is (30).
+    scn = tiny(cfg, [req(0, 0)], drones=3, packs=6, chargers=6)
+    busy = FixedBusy(drones={"A": [(0, 30), (0, 40), (0, 50)]})
+    opts = build_options(scn, scn.requests)
+    free = solve(scn, opts, fixed=busy, time_limit_s=5)
+    protected = solve(scn, opts, fixed=busy, time_limit_s=5, protect=1)
+    assert free.assignments[0].takeoff == 30
+    assert protected.assignments[0].takeoff == 40
+
+
+def test_options_are_split_by_forecast_hour(cfg):
+    scn = tiny(cfg, [req(0, 30, sla=180)])
+    opts = build_options(scn, scn.requests)
+    assert len(opts) > 1
+    for o in opts:
+        assert o.es // 60 == o.ls // 60          # one forecast hour per option
+    assert sorted(o.es for o in opts) == [30, 60, 120, 180][:len(opts)]

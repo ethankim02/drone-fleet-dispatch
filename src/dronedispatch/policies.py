@@ -8,9 +8,9 @@ Priority+Prot   Priority, but ROUTINE sorties may not take the last `protect`
                 drones/packs at a nest unless the request is about to expire
 CP-SAT rolling  re-solve the CP-SAT model over open requests every few minutes
                 (and immediately on a STAT/URGENT arrival or a disruption),
-                then execute the plan; optional protection level
-Planned         replay a fixed plan, e.g. the whole-day hindsight plan computed with
-                the whole day's demand known in advance
+                then execute the plan; optional protection level, and an
+                optional look-ahead that shows it requests before they arrive
+                (used only to measure what a demand forecast would be worth)
 """
 from __future__ import annotations
 
@@ -116,12 +116,19 @@ class RollingCPSAT:
     """Rolling-horizon optimisation: plan over all open requests, commit only
     the sorties whose takeoff time has come, re-plan as information arrives."""
 
-    def __init__(self, period_min: float = 10.0, time_limit_s: float = 1.0, protect: int = 0, workers: int = 1):
+    def __init__(self, period_min: float = 10.0, time_limit_s: float = 1.0, protect: int = 0, workers: int = 1,
+                 lookahead_min: float = 0.0):
         self.period = period_min
         self.time_limit = time_limit_s
         self.protect = protect
         self.workers = workers
-        self.name = "CP-SAT rolling" if protect == 0 else f"CP-SAT rolling+Protect{protect}"
+        # lookahead_min > 0 is a thought experiment, not a deployable policy:
+        # the planner also sees requests that will arrive within the next
+        # `lookahead_min` minutes (a perfect short-term demand forecast). It
+        # may plan their sorties, but launches them only once they arrive.
+        self.lookahead = lookahead_min
+        name = "CP-SAT rolling" if protect == 0 else f"CP-SAT rolling+Protect{protect}"
+        self.name = name if lookahead_min <= 0 else f"{name}, sees {lookahead_min:g} min ahead"
 
     def reset(self, sim):
         self.plan: dict[int, tuple[str, int]] = {}
@@ -182,13 +189,25 @@ class RollingCPSAT:
         # only asks for decisions outside holds, and when a hold lifts the
         # `hold_end` event triggers a fresh plan.
         now = math.ceil(t - 1e-9)
-        opts = build_options(sim.scn, list(sim.pending.values()), now)
+        reqs = list(sim.pending.values())
+        if self.lookahead > 0:
+            reqs += [r for r in sim.scn.requests if t < r.release <= t + self.lookahead]
+        known = {r.id for r in reqs}
+        opts = build_options(sim.scn, reqs, now)
         if opts:
             res = solve(sim.scn, opts, self._fixed(sim, now), time_limit_s=self.time_limit,
                         workers=self.workers, hint=self.plan, seed=sim.scn.seed, protect=self.protect)
             sim.solver_calls += 1
             sim.solver_time_s += res.wall_s
-            self.plan = {a.req: (a.nest, a.takeoff) for a in res.assignments.values()}
+            if res.status in ("OPTIMAL", "FEASIBLE"):
+                self.plan = {a.req: (a.nest, a.takeoff) for a in res.assignments.values()}
+            else:
+                # No solution inside the time budget (never seen in the
+                # benchmark, but a deployed dispatcher must not go idle):
+                # keep the previous plan for requests that are still open;
+                # decide() only launches an entry whose resources are there.
+                sim.solver_failures += 1
+                self.plan = {rid: v for rid, v in self.plan.items() if rid in known}
         else:
             self.plan = {}
         self.last = t
@@ -212,43 +231,3 @@ class RollingCPSAT:
                 self.dirty = True
         return []
 
-
-class Planned:
-    """Execute a precomputed plan {req: (nest, takeoff)} as closely as the
-    physical resources allow. Requests the plan leaves out, or whose planned
-    sortie is more than `give_up_min` late because the resources are not
-    there, fall back to the Priority + nearest-nest rule, so one stale entry
-    cannot strand a request for the rest of the day."""
-
-    def __init__(self, plan: dict[int, tuple[str, int]], name: str = "Hindsight CP-SAT", give_up_min: float = 15.0):
-        self.plan = dict(plan)
-        self.name = name
-        self.give_up = give_up_min
-
-    def reset(self, sim):
-        self.todo = dict(self.plan)
-        for nest, tk in self.todo.values():
-            sim.schedule_wakeup(tk)
-        self.fallback = NearestNestPriority()
-        self.fallback_used = 0
-
-    def on_event(self, sim, t, kind, payload): ...
-
-    def decide(self, sim: Simulator, t: float):
-        due = sorted((tk, rid, nest) for rid, (nest, tk) in self.todo.items() if tk <= t + 1e-9 and rid in sim.pending)
-        for tk, rid, nest in due:
-            if nest in sim.launchable_nests(sim.pending[rid], t):
-                del self.todo[rid]
-                return [(rid, nest)]
-            if t - tk > self.give_up:
-                del self.todo[rid]
-        if due:
-            sim.schedule_wakeup(t + 1.0)
-        for r in self.fallback.order(sim, t):
-            if r.id in self.todo:
-                continue
-            out = self.fallback.pick(sim, r, t)
-            if out:
-                self.fallback_used += 1
-                return [(r.id, out)]
-        return []

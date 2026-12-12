@@ -1,19 +1,19 @@
 """Invariants every simulated day must satisfy, for every policy."""
+import math
 from collections import defaultdict
+from dataclasses import replace
 
 import pytest
 
-import math
-from dataclasses import replace
-
-from dronedispatch.experiments import hindsight
+from dronedispatch import policies as pol
 from dronedispatch.metrics import kpis
+from dronedispatch.optimizer import PlanResult
 from dronedispatch.policies import FIFO, NearestNestPriority, PriorityGreedy, RollingCPSAT
 from dronedispatch.scenario import make_scenario
 from dronedispatch.simulation import simulate
 
 POLICIES = [FIFO, PriorityGreedy, NearestNestPriority, lambda: PriorityGreedy(protect=1),
-            lambda: RollingCPSAT(time_limit_s=0.3)]
+            lambda: RollingCPSAT(time_limit_s=0.3), lambda: RollingCPSAT(time_limit_s=0.3, lookahead_min=30)]
 
 
 @pytest.fixture(scope="module")
@@ -86,16 +86,44 @@ def test_simulation_is_reproducible(cfg):
     assert a == b
 
 
-def test_hindsight_plan_and_bound(cfg):
+def test_cpsat_rolling_is_deterministic(cfg):
+    """The solver runs on a deterministic time budget, so a CP-SAT day
+    replays exactly: same sorties, same KPIs (wall-clock timings aside)."""
+    scn = make_scenario(cfg, seed=9, demand_scale=0.5)
+    days = [simulate(scn, RollingCPSAT(time_limit_s=0.3)) for _ in range(2)]
+    plans = [[(s.req, s.nest, round(s.takeoff, 6)) for s in d.sorties] for d in days]
+    assert plans[0] == plans[1]
+    a, b = (kpis(d) for d in days)
+    for k in ("solver_s", "solver_s_per_call"):
+        a.pop(k), b.pop(k)
+    assert a == b
+    assert a["solver_no_solution"] == 0
+
+
+def test_lookahead_never_launches_before_arrival(cfg):
     scn = replace(make_scenario(cfg, seed=4, demand_scale=0.5, disruptions=False), wind_margin_ms=0.0)
-    day, info = hindsight(scn, time_limit_s=10)
-    hs = kpis(day)["weighted_service"]
-    greedy = kpis(simulate(scn, PriorityGreedy()))["weighted_service"]
-    assert hs >= greedy - 0.02             # warm-started from the better policy
-    assert info["ub_weighted_service"] <= 1.0
-    # the bound holds for the plan it was computed from (small slack for the
-    # continuous-time simulator vs the integer-minute model)
-    assert hs <= info["ub_weighted_service"] + 0.02
+    day = simulate(scn, RollingCPSAT(time_limit_s=0.3, lookahead_min=60))
+    release = {r.id: r.release for r in scn.requests}
+    assert day.sorties and all(s.takeoff >= release[s.req] for s in day.sorties)
+
+
+def test_dispatcher_keeps_working_when_the_solver_finds_nothing(cfg, monkeypatch):
+    """After the first plan, every solve comes back empty-handed. The policy
+    must keep executing its last plan instead of going idle."""
+    real_solve = pol.solve
+    calls = {"n": 0}
+
+    def flaky(*args, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return real_solve(*args, **kw)
+        return PlanResult({}, "UNKNOWN", math.nan, math.nan, 0.0, 0)
+
+    monkeypatch.setattr(pol, "solve", flaky)
+    scn = make_scenario(cfg, seed=5, demand_scale=0.5, disruptions=False)
+    k = kpis(simulate(scn, RollingCPSAT(time_limit_s=0.3)))
+    assert k["solver_no_solution"] == k["solver_calls"] - 1 > 0
+    assert k["sorties"] > 0     # requests planned in the first solve still fly
 
 
 def test_abort_draws_are_common_across_policies(cfg):
@@ -132,14 +160,6 @@ def test_rolling_planner_does_not_read_the_hold_schedule(cfg):
         pol._replan(sim, 60.0)
         plans.append(pol.plan)
     assert plans[0] == plans[1]
-
-
-def test_rolling_cpsat_is_deterministic(cfg):
-    scn = make_scenario(cfg, seed=9, demand_scale=0.5)
-    a = kpis(simulate(scn, RollingCPSAT(time_limit_s=0.3)))
-    b = kpis(simulate(scn, RollingCPSAT(time_limit_s=0.3)))
-    a.pop("solver_s"), b.pop("solver_s")
-    assert a == b
 
 
 def test_nearest_nest_rule_flies_from_the_nearest_nest_mostly(cfg):

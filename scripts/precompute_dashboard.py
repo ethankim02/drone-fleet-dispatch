@@ -29,6 +29,8 @@ def one(policy):
 
 
 if __name__ == "__main__":
+    for old in day_cache.CACHE.glob("*.pkl"):     # keys from older code never match again
+        old.unlink()
     with ProcessPoolExecutor(4) as ex:
         for f in ex.map(one, DASHBOARD_POLICIES):
             print("wrote", f.relative_to(ROOT))

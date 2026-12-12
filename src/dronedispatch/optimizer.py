@@ -187,8 +187,6 @@ def solve(
     hint: dict[int, tuple[str, int]] | None = None,
     seed: int = 0,
     protect: int = 0,
-    objective: str = "service_then_wait",
-    fix_hint: bool = False,
 ) -> PlanResult:
     """Solve the dispatch model over `options`.
 
@@ -196,13 +194,9 @@ def solve(
     to the scenario fleet. fixed: already-committed busy intervals.
     hint: {req: (nest, takeoff)} warm start, e.g. from a greedy policy.
     time_limit_s: CP-SAT *deterministic* time budget (roughly seconds on one
-    core), so a run gives the same plan on any machine; a wall-clock cap of
-    10x is kept only as a safety net.
-    objective: "service_then_wait" (default) or "service", which maximises
-    weighted on-time deliveries only; its bound / total weight is then an
-    upper bound on weighted service for the planning model.
-    fix_hint: fix every hinted variable to its hint (used to check that a
-    warm start is a feasible schedule of this model).
+    core), so a run gives the same plan on any machine. A wall-clock cap of
+    60x is kept only as a safety net for a badly overloaded machine; if it
+    ever binds, the run is no longer reproducible.
     protect: protection level. ROUTINE sorties may never hold more than
     (capacity - protect) drones or packs at a nest, so `protect` units stay
     available for STAT/URGENT demand that has not arrived yet (the same idea
@@ -283,9 +277,6 @@ def solve(
         delay = m.NewIntVar(0, o.ls - o.es, f"delay_{k}")
         m.Add(delay == start[k] - o.es).OnlyEnforceIf(x[k])
         m.Add(delay == 0).OnlyEnforceIf(x[k].Not())
-        if objective == "service":
-            terms.append(o.weight * x[k])
-            continue
         fixed_wait = (o.es - o.release) + o.deliver
         terms.append(o.weight * (SERVE_BONUS - fixed_wait) * x[k])
         terms.append(-o.weight * delay)
@@ -301,12 +292,11 @@ def solve(
 
     solver = cp_model.CpSolver()
     solver.parameters.max_deterministic_time = time_limit_s
-    solver.parameters.max_time_in_seconds = 10 * time_limit_s
+    solver.parameters.max_time_in_seconds = 60 * time_limit_s
     solver.parameters.num_workers = workers
     # parallel search is only reproducible when the workers are interleaved
     solver.parameters.interleave_search = workers > 1
     solver.parameters.random_seed = seed
-    solver.parameters.fix_variables_to_their_hinted_value = fix_hint
     status = solver.Solve(m)
 
     out: dict[int, Assignment] = {}
@@ -319,9 +309,8 @@ def solve(
         obj, bnd = solver.ObjectiveValue(), solver.BestObjectiveBound()
     else:
         obj, bnd = float("nan"), float("nan")
-    relaxed = (float(sum({o.req: o.weight for o in options}.values())) if objective == "service"
-               else capacity_free_bound(options))
-    return PlanResult(out, solver.StatusName(status), obj, bnd, time.perf_counter() - t0, len(options), relaxed)
+    return PlanResult(out, solver.StatusName(status), obj, bnd, time.perf_counter() - t0, len(options),
+                      capacity_free_bound(options))
 
 
 def assign_units(intervals: list[tuple[int, int, object]], capacity: int) -> dict[object, int]:

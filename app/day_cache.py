@@ -11,6 +11,18 @@ import pickle
 from pathlib import Path
 
 CACHE = Path(__file__).resolve().parent / "cache"
+SRC = Path(__file__).resolve().parents[1] / "src" / "dronedispatch"
+
+
+def code_version() -> str:
+    """Hash of the simulator and policy source, part of every cache key, so a
+    code change can never be served stale results: the old files simply stop
+    matching and the view is simulated live until the cache is rebuilt."""
+    h = hashlib.sha1()
+    for f in sorted(SRC.glob("*.py")):
+        h.update(f.name.encode())
+        h.update(f.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:12]
 
 
 def default_fleet_items(cfg: dict) -> tuple:
@@ -20,7 +32,8 @@ def default_fleet_items(cfg: dict) -> tuple:
 
 
 def cache_file(seed, demand, wind, disruptions, fleet_items, policy) -> Path:
-    key = repr((int(seed), float(demand), float(wind), bool(disruptions), fleet_items, policy)).encode()
+    key = repr((code_version(), int(seed), float(demand), float(wind), bool(disruptions), fleet_items,
+                policy)).encode()
     return CACHE / f"{hashlib.sha1(key).hexdigest()[:16]}.pkl"
 
 

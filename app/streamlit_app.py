@@ -251,11 +251,12 @@ with tab_sched:
 with tab_cmp:
     kp = pd.DataFrame([results[p][0] for p in policies]).set_index("policy")
     show = kp[["sla_rate", "weighted_service", "sla_STAT", "sla_URGENT", "sla_ROUTINE", "p95_min",
-               "drone_utilization", "sorties", "aborts", "reserve_breaches", "solver_calls"]]
+               "drone_utilization", "sorties", "aborts", "reserve_breaches", "solver_calls", "solver_s_per_call"]]
     st.dataframe(show.style.format({
         "sla_rate": "{:.1%}", "weighted_service": "{:.1%}", "sla_STAT": "{:.1%}", "sla_URGENT": "{:.1%}",
         "sla_ROUTINE": "{:.1%}", "p95_min": "{:.0f}", "drone_utilization": "{:.0%}",
-    }), width="stretch")
+        "solver_s_per_call": "{:.2f} s",
+    }, na_rep="-"), width="stretch")
     long = kp[["sla_STAT", "sla_URGENT", "sla_ROUTINE"]].reset_index().melt("policy", var_name="class", value_name="on-time rate")
     long["class"] = long["class"].str.replace("sla_", "")
     st.plotly_chart(px.bar(long, x="class", y="on-time rate", color="policy", barmode="group", range_y=[0, 1.05],

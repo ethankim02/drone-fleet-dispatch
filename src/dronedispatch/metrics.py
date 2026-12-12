@@ -18,6 +18,7 @@ def sorties_frame(res: DayResult) -> pd.DataFrame:
 def kpis(res: DayResult) -> dict:
     scn = res.scenario
     reqs = scn.requests
+    by_id = {r.id: r for r in reqs}
     w_total = sum(r.weight for r in reqs)
     served = [r for r in reqs if res.outcome.get(r.id) == "served"]
     out = {
@@ -54,7 +55,7 @@ def kpis(res: DayResult) -> dict:
     # nest choice: how far each sortie flew compared with the closest nest
     extra = []
     for s in flown:
-        site = scn.site(scn.requests[s.req].site_id)
+        site = scn.site(by_id[s.req].site_id)
         nearest = min(haversine_m(*n.latlon, *site.latlon) for n in scn.nests) / 1000
         extra.append(s.distance_km - nearest)
     out["mean_km"] = float(np.mean([s.distance_km for s in flown])) if flown else math.nan
@@ -64,4 +65,7 @@ def kpis(res: DayResult) -> dict:
     out["extra_km_when_not_nearest"] = float(np.mean(far)) if far else 0.0
     out["solver_calls"] = res.solver_calls
     out["solver_s"] = res.solver_time_s
+    # wall time of one re-plan: what a dispatcher would wait for a new plan
+    out["solver_s_per_call"] = res.solver_time_s / res.solver_calls if res.solver_calls else math.nan
+    out["solver_no_solution"] = res.solver_failures
     return out

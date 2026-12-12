@@ -9,12 +9,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dronedispatch.alfa import engine_out, ground_speed_check, load_flight, wind_drift
-from dronedispatch.energy import Wind, ground_speed_ms
+from dronedispatch.alfa import engine_out, ground_speed_check, load_flight, wind_drift, wind_shift_quantiles
+from dronedispatch.energy import Wind, ground_speed_ms, plan_sortie
+from dronedispatch.geo import bearing_deg
 from dronedispatch.metrics import kpis
 from dronedispatch.policies import PriorityGreedy
 from dronedispatch.scenario import make_scenario
-from dronedispatch.simulation import simulate
+from dronedispatch.simulation import shifted_wind, simulate
 
 RES = Path(__file__).resolve().parents[1] / "results"
 
@@ -111,6 +112,54 @@ def test_engine_share_zero_reproduces_the_benchmark_model(cfg):
     a = kpis(simulate(scn, PriorityGreedy()))
     b = kpis(simulate(replace(scn, disruptions=replace(scn.disruptions, abort_engine_frac=0.0)), PriorityGreedy()))
     assert a == b and a["aircraft_lost"] == 0
+
+
+def test_shifted_wind_adds_vectors():
+    w = shifted_wind(Wind(5.0, 90.0), 5.0, 0.0)          # east 5 + north 5
+    assert w.speed_ms == pytest.approx(5 * math.sqrt(2)) and w.to_deg == pytest.approx(45.0)
+    assert shifted_wind(Wind(4.0, 270.0), 4.0, 90.0).speed_ms == pytest.approx(0.0, abs=1e-9)
+
+
+def test_wind_back_only_changes_the_return_leg(cfg):
+    scn = make_scenario(cfg, seed=0)
+    nest, site = scn.nests[0].latlon, scn.sites[0].latlon
+    calm = plan_sortie(nest, site, 2.0, Wind(0, 0), scn.spec)
+    assert plan_sortie(nest, site, 2.0, Wind(0, 0), scn.spec, wind_back=Wind(0, 0)) == calm
+    head = bearing_deg(*nest, *site)    # blowing toward the site = headwind home
+    windy = plan_sortie(nest, site, 2.0, Wind(0, 0), scn.spec, wind_back=Wind(8, head))
+    assert windy.t_out_s == calm.t_out_s and windy.t_back_s > calm.t_back_s
+
+
+def test_wind_shift_quantiles_on_steady_flights(tmp_path):
+    # steady wind: no change at any quantile; too short for the lag: no table
+    _write_flight(tmp_path / "a", track_deg=0, wind=3.0, seconds=200)
+    _write_flight(tmp_path / "b", track_deg=90, wind=6.0, wind_to_deg=0.0, seconds=400)
+    q = wind_shift_quantiles([load_flight(tmp_path / "a"), load_flight(tmp_path / "b")], lag_s=90)
+    assert len(q) == 21 and max(q) == pytest.approx(0.0, abs=1e-9)
+    assert wind_shift_quantiles([load_flight(tmp_path / "a")], lag_s=10_000) == []
+
+
+def test_wind_shift_off_reproduces_the_benchmark_model(cfg):
+    scn = make_scenario(cfg, seed=4, demand_scale=0.4)
+    a = kpis(simulate(scn, PriorityGreedy()))
+    off = replace(scn.disruptions, wind_shift_quantiles_ms=(1.0, 2.0), wind_shift_scale=0.0)
+    assert kpis(simulate(replace(scn, disruptions=off), PriorityGreedy())) == a
+
+
+def test_wind_shift_costs_energy_and_strands_aircraft_when_extreme(cfg):
+    scn = make_scenario(cfg, seed=4, demand_scale=0.4)
+    base = kpis(simulate(scn, PriorityGreedy()))
+    mild = replace(scn.disruptions, wind_shift_quantiles_ms=(0.5, 1.0, 3.0))
+    k = kpis(simulate(replace(scn, disruptions=mild), PriorityGreedy()))
+    assert k["energy_kwh"] > base["energy_kwh"] * 0.99 and k["aircraft_lost"] == 0
+    # a 30 m/s change exceeds the 25 m/s airspeed half the time: forced landings
+    wild = replace(scn.disruptions, wind_shift_quantiles_ms=(30.0, 30.0))
+    res = simulate(replace(scn, disruptions=wild), PriorityGreedy())
+    stranded = [s for s in res.sorties if s.lost and not s.aborted]
+    assert stranded and all(res.outcome[s.req] in ("served", "late") for s in stranded)
+    for s in res.sorties:     # a stranded aircraft never flies again that day
+        later = [x for x in stranded if (x.nest, x.drone) == (s.nest, s.drone) and x.takeoff < s.takeoff]
+        assert not later
 
 
 @pytest.mark.skipif(not (RES / "alfa_summary.json").exists(), reason="run scripts/run_alfa.py")

@@ -255,6 +255,33 @@ def wind_drift(flights: list[Flight], lags_s=(30, 60, 90, 120)) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def wind_shift_quantiles(flights: list[Flight], lag_s: float = 90, n: int = 21) -> list[float]:
+    """Quantile function of the wind-vector change over `lag_s`, as a mixture
+    that weights every flight equally (a long flight does not dominate).
+    Probabilities 0, 1/(n-1), ..., 1; the top point is the 99th percentile,
+    not the maximum, so one sensor spike does not set the tail. Used by the
+    simulator's opt-in in-flight wind change (Disruptions.wind_shift_*)."""
+    per = []
+    for fl in flights:
+        m = fl.autonomous & fl.pre_fault()
+        t, e, nn = fl.t[m], fl.wind_to_e[m], fl.wind_to_n[m]
+        if len(t) < 10 or t[-1] - t[0] < lag_s:
+            continue
+        j = np.searchsorted(t, t + lag_s)
+        ok = j < len(t)
+        if ok.any():
+            per.append(np.hypot(e[j[ok]] - e[ok], nn[j[ok]] - nn[ok]))
+    if not per:
+        return []
+    x = np.concatenate(per)
+    w = np.concatenate([np.full(len(d), 1.0 / len(d)) for d in per])
+    o = np.argsort(x)
+    x, c = x[o], np.cumsum(w[o]) / w.sum()
+    probs = np.linspace(0, 1, n)
+    probs[-1] = 0.99
+    return [float(x[min(int(np.searchsorted(c, q)), len(x) - 1)]) for q in probs]
+
+
 def engine_out(flights: list[Flight], min_drop_m: float = 10.0) -> pd.DataFrame:
     """Glide after the engine is cut: ground distance flown per metre of height
     lost, from the onset to the lowest altitude recorded in the sequence."""

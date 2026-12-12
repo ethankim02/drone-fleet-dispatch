@@ -112,10 +112,24 @@ class Disruptions:
     glide_ratio: float = 7.4
     cruise_agl_m: float = 120.0
     glide_sink_ms: float = 1.9
+    # In-flight wind change (opt-in). The benchmark flies the whole sortie in
+    # the wind of its takeoff hour. With a quantile table here, the wind
+    # changes at the drop point by a vector of random direction whose size is
+    # drawn from it (x wind_shift_scale); the return leg flies in the new wind.
+    # Table: CMU ALFA, change over 90 s (results/alfa_summary.json). Empty = off.
+    wind_shift_quantiles_ms: tuple[float, ...] = ()
+    wind_shift_scale: float = 1.0
 
     @property
     def glide_range_km(self) -> float:
         return self.glide_ratio * self.cruise_agl_m / 1000.0
+
+    def wind_shift_ms(self, u: float) -> float:
+        """Size of the in-flight wind change for a uniform draw u (0 if off)."""
+        q = self.wind_shift_quantiles_ms
+        if not q or self.wind_shift_scale == 0:
+            return 0.0
+        return float(np.interp(u, np.linspace(0, 1, len(q)), q)) * self.wind_shift_scale
 
 
 @dataclass(frozen=True)
@@ -293,6 +307,8 @@ def make_scenario(
         glide_ratio=dcfg.get("glide_ratio", 7.4),
         cruise_agl_m=dcfg.get("cruise_agl_m", 120.0),
         glide_sink_ms=dcfg.get("glide_sink_ms", 1.9),
+        wind_shift_quantiles_ms=tuple(dcfg.get("wind_shift_quantiles_ms", ())),
+        wind_shift_scale=dcfg.get("wind_shift_scale", 1.0),
     ) if disruptions else Disruptions()
     if not disruptions:
         weather = WeatherDay(weather.forecast, weather.forecast, ())

@@ -66,6 +66,12 @@ disruptions:
   glide_ratio: 7.4
   cruise_agl_m: 120
   glide_sink_ms: 1.9
+  # Opt-in (empty = the wind of the takeoff hour holds for the whole sortie,
+  # the benchmark's assumption): quantile table, m/s, of how much the wind
+  # vector changes by the drop point; the return leg flies in the changed
+  # wind. scripts/run_wind_shift.py fills it from CMU ALFA (change over 90 s).
+  wind_shift_quantiles_ms: []
+  wind_shift_scale: 1.0
 
 planning:
   wind_margin_ms: 2.0        # planner adds this to forecast wind speed

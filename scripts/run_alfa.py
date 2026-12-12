@@ -15,7 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from dronedispatch.alfa import engine_out, ground_speed_check, load_all, wind_drift
+from dronedispatch.alfa import engine_out, ground_speed_check, load_all, wind_drift, wind_shift_quantiles
 
 ROOT = Path(__file__).resolve().parents[1]
 INK, INK2, GRID, BLUE, ORANGE = "#191919", "#666666", "#e6e6e6", "#257de0", "#f47230"
@@ -71,6 +71,9 @@ def main():
                         sink_ms_median=float(eo.sink_ms.median()),
                         observed_s_median=float(eo.duration_s.median()),
                         glide_range_km_at_120m=float(eo.glide_ratio.median() * 0.12)),
+        # flight-balanced quantile function of the 90 s wind change, at
+        # p = 0, 0.05, ..., 0.95, 0.99 (input to scripts/run_wind_shift.py)
+        wind_shift_90s_quantiles_ms=[round(q, 3) for q in wind_shift_quantiles(flights, 90)],
     )
     (res / "alfa_summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))

@@ -102,13 +102,15 @@ def plan_sortie(
     payload_kg: float,
     wind: Wind,
     spec: AircraftSpec,
+    wind_back: Wind | None = None,
 ) -> SortiePlan:
-    """Time and energy for one out-and-back sortie under a steady wind."""
+    """Time and energy for one out-and-back sortie under a steady wind, or,
+    with `wind_back`, a wind that changes at the drop point."""
     dist = haversine_m(*origin, *dest)
     hdg_out = bearing_deg(*origin, *dest)
     hdg_back = (hdg_out + 180.0) % 360.0
     gs_out = ground_speed_ms(spec.cruise_airspeed_ms, hdg_out, wind)
-    gs_back = ground_speed_ms(spec.cruise_airspeed_ms, hdg_back, wind)
+    gs_back = ground_speed_ms(spec.cruise_airspeed_ms, hdg_back, wind if wind_back is None else wind_back)
     if gs_out <= 1.0 or gs_back <= 1.0 or payload_kg > spec.max_payload_kg:
         return SortiePlan(dist, math.inf, math.inf, math.inf, False, -math.inf)
 

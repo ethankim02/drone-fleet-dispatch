@@ -14,9 +14,9 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from dronedispatch.energy import max_radius_km  # noqa: E402
-from dronedispatch.experiments import mean_ci, paired_diff, t975  # noqa: E402
+from dronedispatch.experiments import mean_ci, paired_diff  # noqa: E402
 from dronedispatch.geo import offset_point  # noqa: E402
-from dronedispatch.policies import PriorityGreedy, RollingCPSAT  # noqa: E402
+from dronedispatch.policies import NearestNestPriority, PriorityGreedy, RollingCPSAT  # noqa: E402
 from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
 from dronedispatch.simulation import simulate  # noqa: E402
 
@@ -25,12 +25,13 @@ FIG = ROOT / "docs/figures"
 RES = ROOT / "results"
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 PRIORITY_HEX = {"STAT": "#ec4647", "URGENT": "#f2a600", "ROUTINE": "#257de0"}
-POLICY_ORDER = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling", "CP-SAT rolling+Protect1",
-                "Hindsight CP-SAT"]
+POLICY_ORDER = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling",
+                "CP-SAT rolling, sees 30 min ahead", "CP-SAT rolling, sees 60 min ahead"]
 # categorical slots in this order pass the dataviz palette check (adjacent CVD and normal-vision separation)
 POLICY_HEX = dict(zip(POLICY_ORDER, ["#257de0", "#f47230", "#6a4ce2", "#00b894", "#f2a600", "#ee7fac"]))
-POLICY_LABEL = {"Priority + nearest nest": "Priority +\nnearest nest", "CP-SAT rolling+Protect1": "CP-SAT rolling\n+ protect 1 unit",
-                "CP-SAT rolling": "CP-SAT rolling", "Hindsight CP-SAT": "Hindsight plan\n(demand known)"}
+POLICY_LABEL = {"Priority + nearest nest": "Priority +\nnearest nest", "CP-SAT rolling": "CP-SAT rolling",
+                "CP-SAT rolling, sees 30 min ahead": "CP-SAT, demand\nknown 30 min early",
+                "CP-SAT rolling, sees 60 min ahead": "CP-SAT, demand\nknown 60 min early"}
 
 plt.rcParams.update({
     "font.size": 10, "axes.edgecolor": MUTED, "axes.labelcolor": TEXT, "xtick.color": MUTED,
@@ -63,6 +64,7 @@ def policy_comparison():
     df = pd.read_csv(RES / "benchmark.csv")
     # protection-level variants are compared in a README table instead
     pols = [p for p in POLICY_ORDER if p in set(df.policy)]
+    assert not any("Protect" in p for p in pols)
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), gridspec_kw={"width_ratios": [3, 1.2]})
     _bars(axes[0], df, ["sla_STAT", "sla_URGENT", "sla_ROUTINE", "sla_rate"],
           ["STAT (30 min)", "URGENT (60 min)", "ROUTINE (180 min)", "All requests"], pols)
@@ -86,25 +88,33 @@ def policy_comparison():
     plt.close(fig)
 
 
+BASE_VALUE = {"drones per nest (+/-)": 0, "battery packs per nest (+/-)": 0, "chargers per nest (+/-)": 0,
+              "demand multiplier": 1.0, "battery reserve fraction": 0.20, "mean wind multiplier": 1.0}
+
+
 def sensitivity():
+    """Mean over the same days at every point. Day-to-day spread (about
+    +/-4 pts) is far wider than most effects, so no per-point band is drawn:
+    effects are judged as paired differences on matched days (README table)."""
     df = pd.read_csv(RES / "sensitivity.csv")
     params = list(dict.fromkeys(df.param))
     fig, axes = plt.subplots(2, 3, figsize=(12, 6.5), sharey=True)
     for ax, prm in zip(axes.flat, params):
         sub = df[df.param == prm]
+        ax.axvline(BASE_VALUE[prm], color=MUTED, linewidth=1, linestyle=":", zorder=0)
         for p in [q for q in POLICY_ORDER if q in set(sub.policy)]:
-            g = sub[sub.policy == p].groupby("value")["weighted_service"]
-            mu, sd, n = g.mean(), g.std(ddof=1), g.count()
-            ci = np.array([t975(k - 1) for k in n]) * sd / np.sqrt(n)
-            ax.plot(mu.index, mu.values, marker="o", markersize=5, linewidth=2, color=POLICY_HEX[p],
+            mu = sub[sub.policy == p].groupby("value")["weighted_service"].mean()
+            ax.plot(mu.index, mu.values, marker="o", markersize=6, linewidth=2, color=POLICY_HEX[p],
                     label=POLICY_LABEL.get(p, p).replace("\n", " "))
-            ax.fill_between(mu.index, mu - ci, mu + ci, color=POLICY_HEX[p], alpha=0.15, linewidth=0)
+        vals = sorted(set(sub.value))
+        ax.set_xticks(vals, [f"{v:+g}" if "per nest" in prm and v else f"{v:g}" for v in vals])
         ax.set_title(prm, loc="left", color=TEXT, fontsize=10)
-        ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+        ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
     for ax in axes[:, 0]:
         ax.set_ylabel("Priority-weighted service")
     axes.flat[0].legend(loc="lower right", fontsize=9)
-    fig.suptitle("Sensitivity: one parameter at a time, all others at the base case (0 = base fleet)",
+    n = df.seed.nunique()
+    fig.suptitle(f"Sensitivity: one parameter at a time, the rest at the base case (dotted line); mean of the same {n} days",
                  x=0.01, ha="left", color=TEXT)
     fig.tight_layout()
     fig.savefig(FIG / "sensitivity.png")
@@ -112,10 +122,10 @@ def sensitivity():
 
 
 def clean_days():
-    """Clean days: how much is left for any policy to win once disruptions are gone."""
-    df = pd.read_csv(RES / "hindsight.csv")
-    pols = [p for p in POLICY_ORDER if p in set(df.policy) and p != "Hindsight CP-SAT"]
-    fig, ax = plt.subplots(figsize=(9, 3.8))
+    """Clean days: the policies, and what a perfect short-term demand forecast adds."""
+    df = pd.read_csv(RES / "clean_days.csv")
+    pols = [p for p in POLICY_ORDER if p in set(df.policy)]
+    fig, ax = plt.subplots(figsize=(10, 3.8))
     _bars(ax, df, ["sla_STAT", "sla_ROUTINE", "sla_rate", "weighted_service"],
           ["STAT on time", "ROUTINE on time", "All on time", "Weighted service"], pols)
     ax.set_title(f"Disruption-free days ({df.seed.nunique()} seeds, every policy plans with the true wind)",
@@ -165,11 +175,12 @@ def median_day() -> int:
 
 
 def schedule_example(cfg, seed=None):
-    """One typical day under the Priority rule and the optimizer."""
+    """One typical day under the Priority rule, the nearest-nest rule and the optimizer."""
     seed = median_day() if seed is None else seed
     scn = make_scenario(cfg, seed=seed)
-    fig, axes = plt.subplots(2, 1, figsize=(12, 6.5), sharex=True)
-    for ax, pol in zip(axes, [PriorityGreedy(), RollingCPSAT(time_limit_s=0.5)]):
+    fig, axes = plt.subplots(3, 1, figsize=(12, 9.5), sharex=True)
+    town = {n.id: n.name.split("(")[-1].rstrip(")") for n in scn.nests}
+    for ax, pol in zip(axes, [PriorityGreedy(), NearestNestPriority(), RollingCPSAT(time_limit_s=0.5)]):
         res = simulate(scn, pol)
         units = [(n.id, i) for n in scn.nests for i in range(n.drones)]
         idx = {u: k for k, u in enumerate(units)}
@@ -182,12 +193,12 @@ def schedule_example(cfg, seed=None):
             ax.text((a + b) / 2, len(units) - 0.4, "storm hold", ha="center", fontsize=8, color=MUTED)
         missed = sum(1 for r in scn.requests if res.outcome.get(r.id) != "served")
         stat_miss = sum(1 for r in scn.requests if r.priority.value == "STAT" and res.outcome.get(r.id) != "served")
-        ax.set_yticks(range(len(units)), [f"{n} #{i + 1}" for n, i in units], fontsize=7)
+        ax.set_yticks(range(len(units)), [f"{town[n]} #{i + 1}" for n, i in units], fontsize=7)
         ax.set_title(f"{res.policy}: {missed} of {len(scn.requests)} requests late or missed ({stat_miss} STAT)",
                      loc="left", color=TEXT, fontsize=10)
         ax.grid(axis="y", visible=False)
     ticks = np.arange(0, scn.horizon + 1, 120)
-    axes[1].set_xticks(ticks, [scn.clock(t) for t in ticks])
+    axes[-1].set_xticks(ticks, [scn.clock(t) for t in ticks])
     fig.suptitle(f"A typical benchmark day (seed {seed}): one row per drone, one bar per sortie (takeoff to landing)",
                  x=0.01, ha="left", color=TEXT, fontsize=10)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in PRIORITY_HEX.values()] + [plt.Rectangle((0, 0), 1, 1, color="#9c9c9c")]
@@ -203,7 +214,7 @@ if __name__ == "__main__":
     network_map(cfg)
     schedule_example(cfg)
     for name, fn in [("benchmark.csv", policy_comparison), ("sensitivity.csv", sensitivity),
-                     ("hindsight.csv", clean_days)]:
+                     ("clean_days.csv", clean_days)]:
         if (RES / name).exists():
             fn()
     if (RES / "benchmark.csv").exists():

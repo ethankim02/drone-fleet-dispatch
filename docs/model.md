@@ -84,10 +84,9 @@ $t$ (same for packs). Every committed interval starts at the re-plan time, so
 $|F^D_n(t)|$ only falls over time, and the constraint is one more cumulative
 over the ROUTINE intervals plus the $L_n$ latest-ending committed ones, with
 capacity $L_n$. It keeps $\pi$ units free for STAT/URGENT demand that has not
-arrived yet: a booking limit, as in airline revenue management. (An earlier
-version raised the capacity to $|F_n|$ whenever every unit was busy, which
-switched protection off exactly when the nest was saturated; a test now covers
-that case.)
+arrived yet: a booking limit, as in airline revenue management. The
+constraint keeps binding when every unit is busy, which is when it matters
+most; a test covers that case.
 
 The greedy Priority+Protect rule applies the same idea at launch time: a
 ROUTINE request may not take a nest's last $\pi$ free drones or ready packs
@@ -116,11 +115,11 @@ its earliest takeoff) and uses the tighter of the two for the optimality gap.
 Read that gap with care: the serving bonus $M$ makes up most of the objective,
 so a small relative gap can hide a large gap on the waiting-time term.
 
-For the value-of-information experiment the model is also solved with the
-objective $\max \sum_o w_r x_o$ alone. Its proven bound divided by
-$\sum_r w_r$ is an **upper bound on priority-weighted service** for the
-planning model (integer minutes, hourly forecast wind), which is the
-honest yardstick for "how far from optimal is real-time dispatch".
+There is no useful whole-day upper bound in the repo. The obvious one,
+"every request that has any feasible option", is only a reachability check
+(it equals 100% on nearly every day) and says nothing about capacity.
+The clean-day experiment below measures the value of information directly
+instead.
 
 ## Rolling horizon
 
@@ -132,7 +131,18 @@ The previous plan is passed as a solution hint, which keeps consecutive plans
 stable and makes CP-SAT start from a good incumbent. Each re-solve gets a
 budget of 0.5 units of CP-SAT *deterministic* time (about 0.3-1 s of wall
 time on one core) rather than a wall-clock limit, so every run is reproducible
-bit for bit on any machine.
+bit for bit on any machine (a wall-clock cap of 60x that budget only guards
+against a badly overloaded machine). If a re-solve ever returns no solution,
+the dispatcher keeps executing its previous plan for the requests that are
+still open and the day's KPIs count the event (`solver_no_solution`; zero in
+every run reported here).
+
+**Value of a demand forecast.** `RollingCPSAT(lookahead_min=N)` is a thought
+experiment, not a deployable policy: the planner also sees every request that
+will arrive in the next N minutes, may plan its sortie, and launches it only
+once the request exists. On disruption-free days, where every policy plans
+with the true wind, the gap between N = 0 and N = 30 or 60 is what a perfect
+short-term demand forecast would be worth.
 
 The planner never reads the weather-hold schedule. Decisions are only taken
 outside holds; when a hold lifts, that event triggers a fresh plan. A test

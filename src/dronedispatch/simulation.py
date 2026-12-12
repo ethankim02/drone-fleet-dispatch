@@ -67,6 +67,7 @@ class Sortie:
     energy_wh: float = 0.0
     landing_soc: float = 1.0
     aborted: bool = False
+    lost: bool = False       # propulsion-loss abort beyond glide range: aircraft down off-site
     wind_ms: float = 0.0
     distance_km: float = 0.0
     # what the planner expected at takeoff (forecast wind + margin, no abort);
@@ -171,7 +172,9 @@ class Simulator:
         attempt = self._attempts.get(rid, 0)
         self._attempts[rid] = attempt + 1
         draw = self.sortie_draws(rid, attempt)
-        aborted = draw["abort"] < self.scn.disruptions.abort_prob
+        dis = self.scn.disruptions
+        aborted = draw["abort"] < dis.abort_prob
+        lost = False
         if aborted:
             # turn back after a random fraction of the planned flight time
             u = draw["turn_back"]
@@ -179,6 +182,12 @@ class Simulator:
             land = t + (2 * spec.vtol_s + flight_s) / 60.0
             energy = spec.p_hover_w * 2 * spec.vtol_s / 3600 + u * (act.energy_wh - spec.p_hover_w * (2 * spec.vtol_s + spec.drop_hover_s) / 3600)
             deliver = math.nan
+            # a propulsion loss happens where it would have turned back, about
+            # u x distance from the nest; beyond glide range it lands off-site
+            if draw["engine"] < dis.abort_engine_frac and u * act.distance_m / 1000 > dis.glide_range_km:
+                lost = True
+                land = t + (spec.vtol_s + flight_s / 2) / 60.0 + dis.cruise_agl_m / dis.glide_sink_ms / 60.0
+                energy = spec.p_hover_w * spec.vtol_s / 3600 + u / 2 * (act.energy_wh - spec.p_hover_w * (2 * spec.vtol_s + spec.drop_hover_s) / 3600)
         else:
             land = t + act.sortie_minutes(spec)
             deliver = t + act.delivery_offset_min(spec)
@@ -186,7 +195,7 @@ class Simulator:
 
         expect = self.planned(r, nest_id, t)
         s = Sortie(rid, nest_id, d, p, r.priority.value, r.release, r.deadline, t, deliver, land,
-                   energy_wh=energy, landing_soc=1 - energy / spec.battery_wh, aborted=aborted,
+                   energy_wh=energy, landing_soc=1 - energy / spec.battery_wh, aborted=aborted, lost=lost,
                    wind_ms=wind.speed_ms, distance_km=act.distance_m / 1000,
                    plan_land=t + expect.sortie_minutes(spec), plan_energy_wh=expect.energy_wh)
         ns.drone_free[d] = math.inf
@@ -202,7 +211,9 @@ class Simulator:
     def sortie_draws(self, rid: int, attempt: int) -> dict[str, float]:
         g = np.random.default_rng([self._base_seed, rid, attempt])
         a, b = self.scn.disruptions.abort_repair_min
-        return {"abort": g.random(), "turn_back": g.random(), "repair": g.uniform(a, b)}
+        # new draws go last so that earlier ones keep their values
+        return {"abort": g.random(), "turn_back": g.random(), "repair": g.uniform(a, b),
+                "engine": g.random()}
 
     # --------------------------------------------------------------- main loop
     def run(self) -> DayResult:
@@ -253,6 +264,20 @@ class Simulator:
             s: Sortie = payload
             ns = self.nests[s.nest]
             spec = scn.spec
+            if s.lost:
+                # down off-site: drone and pack are out for the rest of the day
+                out_until = float(scn.horizon + 600)
+                ns.drone_down_until[s.drone] = ns.drone_free[s.drone] = out_until
+                ns.pack_ready[s.pack] = out_until
+                self.log(f"{s.nest} drone {s.drone} lost propulsion on request {s.req} "
+                         f"beyond glide range; aircraft and pack out for the day", "abort")
+                r = self.req[s.req]
+                if self.t < r.deadline:
+                    self.pending[r.id] = r
+                else:
+                    self.outcome[r.id] = "missed"
+                self.in_flight.pop(s.req, None)
+                return
             if s.aborted:
                 repair = self.sortie_draws(s.req, self._attempts[s.req] - 1)["repair"]
                 ns.drone_down_until[s.drone] = s.land + repair

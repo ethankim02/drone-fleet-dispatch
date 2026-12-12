@@ -1,6 +1,6 @@
 PY ?= python
 
-.PHONY: install test quick benchmark clean-days sensitivity figures dashboard-cache results app
+.PHONY: install test quick benchmark clean-days sensitivity engine-out alfa-data alfa figures dashboard-cache results app
 
 install:        ## the pinned stack the results were produced with
 	$(PY) -m pip install -r requirements-dev.txt
@@ -20,13 +20,22 @@ clean-days:     ## clean days: what a perfect 30/60-minute demand forecast is wo
 sensitivity:    ## one parameter at a time, 6 days x 3 policies per setting
 	$(PY) scripts/run_sensitivity.py --seeds 6
 
+alfa-data:      ## CMU ALFA processed.zip (272 MB, MD5-checked); keeps 9 CSV topics in data/alfa (~12 MB)
+	$(PY) scripts/download_alfa.py
+
+alfa:           ## real-flight checks against ALFA: results/alfa_*.csv, docs/figures/alfa_checks.png
+	$(PY) scripts/run_alfa.py
+
+engine-out:     ## abort model with propulsion losses (ALFA glide ratio), 10 days x 3 policies
+	$(PY) scripts/run_engine_out.py --seeds 10
+
 figures:
 	$(PY) scripts/make_figures.py
 
 dashboard-cache: ## precompute the dashboard's default view
 	$(PY) scripts/precompute_dashboard.py
 
-results: benchmark clean-days sensitivity figures dashboard-cache
+results: benchmark clean-days sensitivity engine-out alfa figures dashboard-cache
 
 app:
 	streamlit run app/streamlit_app.py

@@ -49,6 +49,7 @@ def kpis(res: DayResult) -> dict:
     out["drone_utilization"] = air_min / (fleet * scn.horizon)
     out["sorties"] = len(flown)
     out["aborts"] = sum(s.aborted for s in flown)
+    out["aircraft_lost"] = sum(getattr(s, "lost", False) for s in flown)
     out["reserve_breaches"] = sum(s.energy_wh > scn.spec.usable_wh for s in flown)
     out["min_landing_soc"] = min((s.landing_soc for s in flown), default=math.nan)
     out["energy_kwh"] = sum(s.energy_wh for s in flown) / 1000

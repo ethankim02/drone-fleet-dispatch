@@ -40,6 +40,16 @@ else in the queue?*
    the two cancel (weighted service −0.1 ± 0.5 pts); protecting two units
    costs 29 pts of ROUTINE for +1.9 pts of STAT. Worth it only if a late
    STAT is valued at well over ten late ROUTINE orders.
+5. **Real flights (CMU ALFA) support the planning margin, but not the
+   abort model.** Across 39 real autonomous flights, 8% of 10-second windows
+   flew more than 2 m/s slower than planned from the takeoff wind (95% CI
+   3–14%). So the 2 m/s margin covers most, not all, single legs. After an
+   engine cut, the aircraft glided 7.4 m per metre of height (23 flights),
+   about 0.9 km from 120 m. The benchmark's assumption that every abort flies
+   home is therefore optimistic for propulsion faults. If all 1.5% of aborts
+   were propulsion losses, rolling CP-SAT would lose 2.5 ± 1.9 pts of weighted
+   service. At a 4.5% abort rate it would lose 12.2 ± 5.3 pts. The policy
+   ranking does not change.
 
 ![schedule](docs/figures/schedule_example.png)
 
@@ -152,6 +162,77 @@ days (mean ± 95% t-interval, priority-weighted service).
   CP-SAT's time per re-plan rises from 0.7 s to 2.4 s on a fixed solver
   budget.
 
+## Real-flight checks (CMU ALFA)
+
+The scenario is synthetic. To test two of its physical assumptions against
+real flights I used CMU's ALFA dataset (`make alfa-data alfa`): 47 autonomous
+flight sequences of a Carbon-Z T-28 fixed-wing UAV (Pittsburgh, 2018), with
+engine, aileron, rudder and elevator faults injected mid-flight. What it can
+and cannot check:
+
+* The battery topic is zero in every processed sequence, so ALFA says
+  **nothing about power or energy**. Only kinematics are used.
+* Sequences last 26–233 s, much shorter than a 10–35 min sortie, and the
+  aircraft flies at 16 m/s, not 25 m/s.
+* Faults were injected on purpose, so ALFA gives **no failure rates**.
+
+![ALFA checks](docs/figures/alfa_checks.png)
+
+**1. Ground speed vs plan (left).** For each 10-s window of steady,
+autonomous flight before any fault (123 windows, 39 flights), I compared the
+planner's ground-speed prediction with GPS. The prediction uses
+`energy.ground_speed_ms`, the commanded airspeed and the wind estimated in the
+first 10 s of the flight. The median error is 0.3 m/s *faster* than planned.
+The 95th percentile is 2.6 m/s slower than planned (95% CI 1.4–3.4 m/s,
+resampling whole flights). Even with the wind measured during the window, the
+95th percentile is 1.8 m/s, because airspeed does not hold the command
+exactly. **8% of windows (3–14%) were more than 2 m/s slower than
+planned**, i.e. beyond what the planner's wind margin absorbs on a headwind
+leg. That fits the simulator's own count: 0–9 landings below the reserve
+per policy over 30 days (~6,000–7,000 sorties).
+
+**2. Wind change within a flight (middle).** The estimated wind vector
+changes by a median 0.5 m/s over 30 s and 0.8 m/s over 60 s (median over
+flights of each flight's 95th percentile: 0.8 and 1.05 m/s). But in 9 of 36
+flights its 95th percentile change over 60 s exceeded 2 m/s, up to 8.5 m/s in
+one flight. ALFA cannot tell gusts from estimator transients. Either way,
+holding the takeoff wind for a 35-minute sortie (a limitation listed below)
+understates the spread.
+
+**3. Engine cut (right).** In the 23 engine-failure flights the aircraft
+glided a median 7.4 m per metre of height lost (range 4.1–18.9, sinking
+1.9 m/s, observed for a median 15 s until the sequence ends). From 120 m
+above ground that is about 0.9 km. The benchmark treats every abort as "fly
+back to the nest, inspect for 1–2 h". A propulsion loss farther than about
+0.9 km from the nest instead puts the aircraft down off-site. With sites up
+to 36 km away, that was 92% of propulsion-loss aborts in the sweep below.
+
+**What that does to the service.** The simulator now has an opt-in
+propulsion-loss model (`disruptions.abort_engine_frac`, off by default, so
+every number above is unchanged; the 0-share rows below reproduce
+`results/benchmark.csv` exactly). A propulsion loss happens where the
+aircraft would have turned back. Beyond glide range, the drone and its pack
+are out for the rest of the day and the request is re-queued. ALFA cannot
+say what share of aborts are propulsion losses, so the table sweeps it over
+the first 10 benchmark days (`make engine-out`; paired differences in
+weighted service vs the same days with no propulsion losses, mean ± 95%
+t-interval):
+
+| Abort rate | Propulsion-loss share | Aircraft lost / day (of 12) | Priority | Nearest nest | CP-SAT rolling |
+|---|---|---|---|---|---|
+| 1.5% (base) | 50% | 1.0–1.4 | −0.8 ± 1.0 pts | −1.1 ± 0.9 pts | −1.3 ± 1.3 pts |
+| 1.5% (base) | 100% | 1.9–2.5 | −2.2 ± 2.2 pts | −1.8 ± 1.6 pts | −2.5 ± 1.9 pts |
+| 4.5% | 100% | 6.5–7.0 | −10.8 ± 5.6 pts | −13.7 ± 6.1 pts | −12.2 ± 5.3 pts |
+
+At the base abort rate, losing aircraft costs at most a few points. Losing a
+drone and a pack is far worse than a 1–2 h inspection, but it happens about
+twice a day. At three times the abort rate it dominates every other
+disruption in the model. In every row the gap between CP-SAT and the nearest-nest
+rule stays within 1 pt on average, and its 95% interval includes zero. The
+ranking of policies does not change.
+The operational lessons are about the aircraft: spare airframes and packs at
+each nest, and a recovery process for off-site landings.
+
 ## The scenario
 
 ![network](docs/figures/network_map.png)
@@ -235,6 +316,14 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
   of them when they happen.
 * The simulator keeps the takeoff-hour wind for the whole sortie (10-35 min),
   and a faulty charger finishes the pack already on it before going down.
+  ALFA flights show the wind estimate moving by more than 2 m/s within a
+  minute in a quarter of flights, so this understates in-flight variability.
+* In the benchmark every abort flies home. ALFA's engine-out glide (~0.9 km
+  from 120 m) says propulsion faults would not. The opt-in propulsion-loss
+  model and `make engine-out` measure the effect, but the share of aborts
+  that are propulsion losses is unknown.
+* ALFA is a 2018 dataset from one small fixed-wing aircraft in one city. It
+  checks kinematics and glide, not this aircraft's energy model.
 * The two slack parameters (nearest-nest rule waits until 5 min before its
   latest takeoff, greedy protection gives way 15 min before) were set once and
   not tuned.
@@ -245,8 +334,10 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
 python -m venv .venv && source .venv/bin/activate
 make install                            # pinned versions (requirements-dev.txt)
 
-make test                               # 45 tests, ~3 min
+make test                               # 53 tests, ~2 min
 make quick                              # 3-day benchmark, ~3 min, results/quick.csv
+make alfa-data alfa                     # CMU ALFA: 272 MB download (MD5-checked), checks + figure, ~1 min
+make engine-out                         # propulsion-loss sweep, ~25 min on 4 cores
 streamlit run app/streamlit_app.py      # dashboard; the default day is precomputed
 make results                            # every experiment and figure (~3 h on 4 cores)
 ```
@@ -269,8 +360,21 @@ src/dronedispatch/
   policies.py      FIFO, Priority, nearest-nest rule, rolling CP-SAT (+ look-ahead variant)
   metrics.py       KPIs
   experiments.py   Monte Carlo runner, sensitivity grid, paired t-intervals
-scripts/           benchmark, clean days, sensitivity, figures, dashboard cache
+  alfa.py          CMU ALFA loader and real-flight checks (ground speed, wind drift, engine-out glide)
+scripts/           benchmark, clean days, sensitivity, ALFA download/checks, engine-out sweep, figures, dashboard cache
 results/           every CSV the README numbers come from
 app/               Streamlit dashboard (+ precomputed default view in app/cache)
 tests/             model, simulator, invariant and reproducibility tests
 ```
+
+## Data credits
+
+Real-flight checks use the ALFA dataset (data DOI
+[10.1184/R1/12707963.v1](https://doi.org/10.1184/R1/12707963.v1); figshare
+lists CC BY 4.0, the dataset README says CC0, and this repository follows
+the stricter CC BY 4.0). `make alfa-data` downloads it; only derived
+statistics (`results/alfa_*.csv`) are committed.
+
+> Keipour, A., Mousaei, M., & Scherer, S. (2021). ALFA: A dataset for UAV
+> fault and anomaly detection. *The International Journal of Robotics
+> Research*, 40(2-3), 515-520.

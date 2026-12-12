@@ -49,11 +49,12 @@ else in the queue?*
    engine cut, the aircraft glided 7.4 m per metre of height (23 flights),
    about 0.9 km from 120 m. The benchmark's assumption that every abort flies
    home is therefore optimistic for propulsion faults. If all 1.5% of aborts
-   were propulsion losses, rolling CP-SAT would lose 2.5 ± 0.9 pts of weighted
-   service. At a 4.5% abort rate it would lose 11.9 ± 2.8 pts. The policy
-   ranking does not change. A wind that changes mid-sortie by ALFA's 90-s
-   amounts leaves the service unchanged but makes landings below the
-   reserve five to ten times as common.
+   were propulsion losses, rolling CP-SAT would lose 2.0 ± 0.8 pts of weighted
+   service. At a 4.5% abort rate it would lose 11.0 ± 2.0 pts. The policy
+   ranking does not change, and CP-SAT's lead over the nearest-nest rule
+   grows as aircraft are lost. A wind that changes mid-sortie by ALFA's 90-s
+   amounts leaves the service unchanged, but landings below the reserve go
+   from 1–2 in 30 days to 7–27, depending on the policy.
 
 ![schedule](docs/figures/schedule_example.png)
 
@@ -222,7 +223,7 @@ glided a median 7.4 m per metre of height lost (range 4.1–18.9, sinking
 above ground that is about 0.9 km. The benchmark treats every abort as "fly
 back to the nest, inspect for 1–2 h". A propulsion loss farther than about
 0.9 km from the nest instead puts the aircraft down off-site. With sites up
-to 36 km away, that was 91% of propulsion-loss aborts in the sweep below.
+to 36 km away, that was 90–92% of propulsion-loss aborts in the sweep below.
 
 **What that does to the service.** The simulator now has an opt-in
 propulsion-loss model (`disruptions.abort_engine_frac`, off by default, so
@@ -237,18 +238,20 @@ t-interval):
 
 | Abort rate | Propulsion-loss share | Aircraft lost / day (of 12) | Priority | Nearest nest | CP-SAT rolling |
 |---|---|---|---|---|---|
-| 1.5% (base) | 50% | 1.4–1.7 | −0.6 ± 0.6 pts | −1.4 ± 0.6 pts | −1.0 ± 0.6 pts |
-| 1.5% (base) | 100% | 2.5–2.9 | −2.1 ± 1.1 pts | −2.5 ± 1.0 pts | −2.5 ± 0.9 pts |
-| 4.5% | 100% | 6.4–7.1 | −9.4 ± 2.0 pts | −13.2 ± 2.9 pts | −11.9 ± 2.8 pts |
+| 1.5% (base) | 50% | 1.5–1.6 | −1.3 ± 0.9 pts | −1.3 ± 0.6 pts | −1.0 ± 0.5 pts |
+| 1.5% (base) | 100% | 2.6–2.9 | −2.2 ± 1.1 pts | −2.9 ± 1.1 pts | −2.0 ± 0.8 pts |
+| 4.5% | 100% | 6.6–7.0 | −9.5 ± 2.3 pts | −12.9 ± 2.8 pts | −11.0 ± 2.0 pts |
 
 At the base abort rate, losing aircraft costs at most a few points. Losing a
-drone and a pack is far worse than a 1–2 h inspection, but it happens about
-twice a day. At three times the abort rate it dominates every other
-disruption in the model. At the base abort rate the gap between CP-SAT and
-the nearest-nest rule stays under 1 pt and its 95% interval includes zero.
-At 4.5% with every abort a propulsion loss, CP-SAT keeps 1.9 ± 1.6 pts more
-than the nearest-nest rule: with aircraft scarce, re-planning which nest
-serves which request starts to pay. The ranking of policies does not change.
+drone and a pack is far worse than a 1–2 h inspection, but it happens only
+one to three times a day. At three times the abort rate it dominates every
+other disruption in the model. The nearest-nest rule loses the most, and
+CP-SAT's lead over it grows with the losses: +0.3 ± 0.7 pts with none,
++0.7 ± 0.8 at a 50% share, +1.3 ± 0.7 at 100% (CP-SAT ahead on 23 of 30
+days) and +2.4 ± 2.0 at 4.5% (19 of 30). With aircraft scarce, re-planning
+which nest serves which request starts to pay. The last two intervals clear
+zero, but they are two of many comparisons in this README, so read them as a
+direction rather than a proven gap. The ranking of policies does not change.
 The operational lessons are about the aircraft: spare airframes and packs at
 each nest, and a recovery process for off-site landings.
 
@@ -264,20 +267,23 @@ about 11 min out, far longer than ALFA's 90 s, so 1x ALFA is a lower bound
 and 2x and 3x are stress cases (`make wind-shift`; same 30 days, the 0x rows
 reproduce `results/benchmark.csv` exactly):
 
-| Wind change | Landings below the 20% reserve (30 days, CP-SAT / nearest / Priority) | Forced landings (30 days) | Weighted service vs no change, CP-SAT | Nearest nest | Priority |
+| Wind change | Landings below the 20% reserve (30 days, CP-SAT / nearest / Priority) | Forced landings (30 days, same order) | Weighted service vs no change, CP-SAT | Nearest nest | Priority |
 |---|---|---|---|---|---|
-| none (benchmark) | 1 / 0 / 5 | 0 | — | — | — |
-| 1x ALFA 90 s | 10 / 5 / 27 | 0 | −0.4 ± 0.7 pts | −0.3 ± 0.3 pts | +0.3 ± 0.5 pts |
-| 2x | 43 / 26 / 79 | 15 / 11 / 16 | −0.7 ± 0.7 pts | −0.9 ± 0.8 pts | −0.9 ± 0.6 pts |
-| 3x | 130 / 104 / 171 | 81 / 80 / 78 | −3.4 ± 1.2 pts | −3.9 ± 1.3 pts | −3.2 ± 1.0 pts |
+| none (benchmark) | 2 / 1 / 1 | 0 / 0 / 0 | — | — | — |
+| 1x ALFA 90 s | 17 / 7 / 27 | 0 / 1 / 0 | −0.2 ± 0.6 pts | +0.1 ± 0.3 pts | +0.3 ± 0.6 pts |
+| 2x | 48 / 21 / 87 | 14 / 8 / 19 | −0.5 ± 0.9 pts | −0.3 ± 0.5 pts | −0.6 ± 1.0 pts |
+| 3x | 140 / 100 / 185 | 83 / 76 / 90 | −3.2 ± 1.5 pts | −2.8 ± 1.0 pts | −3.5 ± 1.1 pts |
 
 At ALFA's own size the service does not move, but landings below the reserve
-rise five- to tenfold, to 1.4 per 1,000 sorties for CP-SAT. The 2 m/s planning
-margin protects the delivery, not the reserve. At twice ALFA's size aircraft
-start to come down short of the nest; at three times, about 2.7 a day, and
-the service drops 3–4 pts. The nearest-nest rule has the fewest reserve
-breaches because its sorties are shortest. CP-SAT stays ahead of it by
-0.1–0.7 pts in every row, so the ranking does not change.
+go from one or two in 30 days to 7–27 (2.4 per 1,000 sorties for CP-SAT).
+The 2 m/s planning margin protects the delivery, not the reserve. At twice
+ALFA's size aircraft start to come down short of the nest; at three times,
+about 2.5–3 a day, and the service drops about 3 pts. The nearest-nest rule
+has the fewest reserve breaches and forced landings because its sorties are
+shortest; Priority, which flies farthest, has the most. CP-SAT and the
+nearest-nest rule stay level in every row (gaps of 0.1 pts or less, all
+intervals across zero), so wind changes are a reason to fly shorter sorties,
+not a reason to pick one of those two policies over the other.
 
 ![disruption sweeps](docs/figures/disruption_sweeps.png)
 
@@ -389,11 +395,11 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
 python -m venv .venv && source .venv/bin/activate
 make install                            # pinned versions (requirements-dev.txt)
 
-make test                               # TESTCOUNT tests, ~3 min
+make test                               # 62 tests, ~3 min
 make quick                              # 3-day benchmark, ~3 min, results/quick.csv
 make alfa-data alfa                     # CMU ALFA: 272 MB download (MD5-checked), checks + figure, ~1 min
-make engine-out                         # propulsion-loss sweep, 30 days, ~75 min on 4 cores
-make wind-shift                         # in-flight wind-change sweep, 30 days, ~60 min on 4 cores
+make engine-out                         # propulsion-loss sweep, 30 days, ~2 h on 4 cores
+make wind-shift                         # in-flight wind-change sweep, 30 days, ~70 min on 4 cores
 make dashboard-cache                    # precompute the dashboard's default day (a few minutes; not committed)
 streamlit run app/streamlit_app.py      # dashboard; without the cache the first view is simulated live (1-3 min)
 make results                            # every experiment and figure (~6 h on 4 cores; resumes if interrupted)

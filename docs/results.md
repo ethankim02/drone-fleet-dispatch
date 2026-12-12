@@ -24,7 +24,8 @@ answer.
 Plans never go below the 20% landing reserve, but the
 simulator flies the *actual* wind, which can be stronger than the forecast
 plus the 2 m/s planning margin. Over 30 days that happened on 1 or 2 of the
-6,073-7,108 sorties each policy flew, lowest landing charge 19.1% (FIFO).
+6,073-7,108 sorties each of the four main policies flew (3 for the Priority
+rule with protection), lowest landing charge 19.1% (FIFO).
 Counts that small can't rank the policies; what keeps them rare is the
 margin, which the wind sweep under Sensitivity tests.
 

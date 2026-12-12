@@ -15,9 +15,9 @@ requests on time against 83.8% for a "STAT first" dispatch rule (better on 29
 of 30 days). Most of that gain is one rule the optimizer revealed: *fly from
 the nearest nest unless waiting would miss the deadline*, which ties CP-SAT on
 priority-weighted service (95.0% vs 95.3%). The optimizer still wins on
-ROUTINE throughput and when one nest loses aircraft mid-day. It loses when
-the whole fleet starts short of capacity, most clearly at 1.4x demand, where
-the one-line rule wins all six test days.
+ROUTINE throughput and when one nest loses aircraft mid-day. It falls behind
+when every nest starts short of capacity, significantly only at 1.4x demand,
+where the one-line rule wins all six test days.
 
 ## What I found
 

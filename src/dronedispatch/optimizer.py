@@ -3,7 +3,7 @@
 Decision: for every open request, whether to serve it, from which nest, and at
 what minute the aircraft takes off.
 
-Each candidate (request r, nest n) is an *option* that, if chosen, occupies
+Each candidate (request r, nest n, forecast hour of takeoff) is an *option* that, if chosen, occupies
 three per-nest resources at once:
 
     drone    [takeoff, landing + turnaround)        capacity = drones at n

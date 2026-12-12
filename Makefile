@@ -26,7 +26,7 @@ overload:       ## does 4x the solver budget close the gap at 1.4x demand?
 alfa-data:      ## CMU ALFA processed.zip (272 MB, MD5-checked); keeps 9 CSV topics in data/alfa (~12 MB)
 	[ -d data/alfa ] || $(PY) scripts/download_alfa.py
 
-alfa:           ## real-flight checks against ALFA: results/alfa_*.csv, docs/figures/alfa_checks.png
+alfa: alfa-data ## real-flight checks against ALFA: results/alfa_*.csv, docs/figures/alfa_checks.png
 	$(PY) scripts/run_alfa.py
 
 engine-out:     ## abort model with propulsion losses (ALFA glide ratio), 30 days x 3 policies

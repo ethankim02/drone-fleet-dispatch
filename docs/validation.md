@@ -26,15 +26,18 @@ resampling whole flights). Even with the wind measured during the window, the
 95th percentile is 1.8 m/s, because airspeed does not hold the command
 exactly. **8% of windows (3–14%) were more than 2 m/s slower than
 planned**, i.e. beyond what the planner's wind margin absorbs on a headwind
-leg. That fits the simulator's own count: 1–2 landings below the reserve
-per policy over 30 days (6,073–7,108 sorties).
+leg. A single slow 10-s window rarely sinks a sortie, because the energy
+budget is spent over a 10-35 min round trip in which slow and fast stretches largely
+average out, and the simulator agrees: 1–2 landings below the reserve per
+policy over 30 days (6,073–7,108 sorties).
 
 **2. Wind change within a flight (middle).** The estimated wind vector
 changes by a median 0.5 m/s over 30 s and 0.8 m/s over 60 s (median over
 flights of each flight's 95th percentile: 0.8 and 1.05 m/s). But in 9 of 36
 flights its 95th percentile change over 60 s exceeded 2 m/s, up to 8.5 m/s in
 one flight. ALFA cannot tell gusts from estimator transients. Either way,
-holding the takeoff wind for a 35-minute sortie (a limitation listed below)
+holding the takeoff wind for a 35-minute sortie (a
+[limitation](../README.md#assumptions-and-limitations) of the benchmark)
 understates the spread.
 
 **3. Engine cut (right).** In the 23 engine-failure flights the aircraft
@@ -65,7 +68,8 @@ t-interval):
 At the base abort rate, losing aircraft costs at most a few points. Losing a
 drone and a pack is far worse than a 1–2 h inspection, but it happens only
 one to three times a day. At three times the abort rate it dominates every
-other disruption in the model. The nearest-nest rule loses the most, and
+other disruption in the model. At a 100% share the nearest-nest rule loses
+the most (at 50% it ties Priority), and
 CP-SAT's lead over it grows with the losses: +0.3 ± 0.7 pts with none,
 +0.7 ± 0.8 at a 50% share and +1.3 ± 0.7 at 100% (CP-SAT ahead on 23 of
 30 days). At a 4.5% abort rate the lead is +0.6 ± 0.7 with no losses and
@@ -104,7 +108,7 @@ ALFA's size aircraft start to come down short of the nest; at three times,
 about 2.5–3 a day, and the service drops about 3 pts. The nearest-nest rule
 has the fewest reserve breaches and forced landings because its sorties are
 shortest; Priority, which flies farthest, has the most. CP-SAT and the
-nearest-nest rule stay level in every row (gaps of 0.15 pts or less, all
+nearest-nest rule stay level in every wind-change row (gaps of 0.15 pts or less, all
 intervals across zero), so wind changes are a reason to fly shorter sorties,
 not a reason to pick one of those two policies over the other.
 

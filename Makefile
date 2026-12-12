@@ -1,6 +1,6 @@
 PY ?= python
 
-.PHONY: install test quick benchmark clean-days sensitivity engine-out alfa-data alfa figures dashboard-cache results app
+.PHONY: install test quick benchmark clean-days sensitivity engine-out wind-shift alfa-data alfa figures dashboard-cache results app
 
 install:        ## the pinned stack the results were produced with
 	$(PY) -m pip install -r requirements-dev.txt
@@ -29,13 +29,16 @@ alfa:           ## real-flight checks against ALFA: results/alfa_*.csv, docs/fig
 engine-out:     ## abort model with propulsion losses (ALFA glide ratio), 30 days x 3 policies
 	$(PY) scripts/run_engine_out.py --seeds 30
 
+wind-shift:     ## in-flight wind change sized from ALFA (needs make alfa), 30 days x 3 policies
+	$(PY) scripts/run_wind_shift.py --seeds 30
+
 figures:
 	$(PY) scripts/make_figures.py
 
 dashboard-cache: ## precompute the dashboard's default view
 	$(PY) scripts/precompute_dashboard.py
 
-results: benchmark clean-days sensitivity engine-out alfa figures dashboard-cache
+results: benchmark clean-days sensitivity engine-out alfa wind-shift figures dashboard-cache
 
 app:
 	streamlit run app/streamlit_app.py

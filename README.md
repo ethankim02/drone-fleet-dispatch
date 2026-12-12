@@ -49,7 +49,9 @@ else in the queue?*
    home is therefore optimistic for propulsion faults. If all 1.5% of aborts
    were propulsion losses, rolling CP-SAT would lose 2.5 ± 0.9 pts of weighted
    service. At a 4.5% abort rate it would lose 11.9 ± 2.8 pts. The policy
-   ranking does not change.
+   ranking does not change. A wind that changes mid-sortie by ALFA's 90-s
+   amounts leaves the service unchanged but makes landings below the
+   reserve five to ten times as common.
 
 ![schedule](docs/figures/schedule_example.png)
 
@@ -235,6 +237,35 @@ serves which request starts to pay. The ranking of policies does not change.
 The operational lessons are about the aircraft: spare airframes and packs at
 each nest, and a recovery process for off-site landings.
 
+**Wind that changes during the sortie.** The benchmark flies each sortie in
+the wind of its takeoff hour. A second opt-in model
+(`disruptions.wind_shift_quantiles_ms`, off by default) changes the wind at
+the drop point by a vector of random direction, sized from ALFA's
+distribution of 90-s wind changes (flight-weighted: median 0.9 m/s, 24% above
+2 m/s, 99th percentile 8.9 m/s). The return leg flies in the new wind, and
+an aircraft that cannot get home in it (no headway, or the pack runs flat)
+makes a forced landing after delivering and is out for the day. A sortie is
+about 11 min out, far longer than ALFA's 90 s, so 1x ALFA is a lower bound
+and 2x and 3x are stress cases (`make wind-shift`; same 30 days, the 0x rows
+reproduce `results/benchmark.csv` exactly):
+
+| Wind change | Landings below the 20% reserve (30 days, CP-SAT / nearest / Priority) | Forced landings (30 days) | Weighted service vs no change, CP-SAT | Nearest nest | Priority |
+|---|---|---|---|---|---|
+| none (benchmark) | 1 / 0 / 5 | 0 | — | — | — |
+| 1x ALFA 90 s | 10 / 5 / 27 | 0 | −0.4 ± 0.7 pts | −0.3 ± 0.3 pts | +0.3 ± 0.5 pts |
+| 2x | 43 / 26 / 79 | 15 / 11 / 16 | −0.7 ± 0.7 pts | −0.9 ± 0.8 pts | −0.9 ± 0.6 pts |
+| 3x | 130 / 104 / 171 | 81 / 80 / 78 | −3.4 ± 1.2 pts | −3.9 ± 1.3 pts | −3.2 ± 1.0 pts |
+
+At ALFA's own size the service does not move, but landings below the reserve
+rise five- to tenfold, to 1.4 per 1,000 sorties for CP-SAT. The 2 m/s planning
+margin protects the delivery, not the reserve. At twice ALFA's size aircraft
+start to come down short of the nest; at three times, about 2.7 a day, and
+the service drops 3–4 pts. The nearest-nest rule has the fewest reserve
+breaches because its sorties are shortest. CP-SAT stays ahead of it by
+0.1–0.7 pts in every row, so the ranking does not change.
+
+![disruption sweeps](docs/figures/disruption_sweeps.png)
+
 ## The scenario
 
 ![network](docs/figures/network_map.png)
@@ -316,10 +347,12 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
   the landing reserve.
 * Storm holds, aborts and charger faults are never forecast; the planner learns
   of them when they happen.
-* The simulator keeps the takeoff-hour wind for the whole sortie (10-35 min),
+* The benchmark keeps the takeoff-hour wind for the whole sortie (10-35 min),
   and a faulty charger finishes the pack already on it before going down.
-  ALFA flights show the wind estimate moving by more than 2 m/s within a
-  minute in a quarter of flights, so this understates in-flight variability.
+  The opt-in wind-change model and `make wind-shift` measure the first, with
+  one change per sortie at the drop point; ALFA only covers changes over
+  90 s, so the size of a change over a whole outbound leg is a sweep, not a
+  measurement.
 * In the benchmark every abort flies home. ALFA's engine-out glide (~0.9 km
   from 120 m) says propulsion faults would not. The opt-in propulsion-loss
   model and `make engine-out` measure the effect, but the share of aborts
@@ -340,8 +373,9 @@ make test                               # 53 tests, ~2 min
 make quick                              # 3-day benchmark, ~3 min, results/quick.csv
 make alfa-data alfa                     # CMU ALFA: 272 MB download (MD5-checked), checks + figure, ~1 min
 make engine-out                         # propulsion-loss sweep, 30 days, ~75 min on 4 cores
+make wind-shift                         # in-flight wind-change sweep, 30 days, ~60 min on 4 cores
 streamlit run app/streamlit_app.py      # dashboard; the default day is precomputed
-make results                            # every experiment and figure (~3 h on 4 cores)
+make results                            # every experiment and figure (~5 h on 4 cores)
 ```
 
 The dashboard lets you pick a day, change demand, wind and the fleet at each
@@ -363,7 +397,7 @@ src/dronedispatch/
   metrics.py       KPIs
   experiments.py   Monte Carlo runner, sensitivity grid, paired t-intervals
   alfa.py          CMU ALFA loader and real-flight checks (ground speed, wind drift, engine-out glide)
-scripts/           benchmark, clean days, sensitivity, ALFA download/checks, engine-out sweep, figures, dashboard cache
+scripts/           benchmark, clean days, sensitivity, ALFA download/checks, engine-out and wind-change sweeps, figures, dashboard cache
 results/           every CSV the README numbers come from
 app/               Streamlit dashboard (+ precomputed default view in app/cache)
 tests/             model, simulator, invariant and reproducibility tests

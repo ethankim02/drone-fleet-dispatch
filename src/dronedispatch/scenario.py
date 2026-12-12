@@ -214,13 +214,25 @@ def _gen_sites(cfg: dict, nests: tuple[Nest, ...]) -> tuple[Site, ...]:
     return tuple(sites)
 
 
+MAX_DEMAND_SCALE = 2.0
+
+
 def _gen_requests(cfg: dict, sites: tuple[Site, ...], classes, rng, demand_scale: float) -> tuple[Request, ...]:
     """Non-homogeneous Poisson arrivals: one Poisson count per hour following
-    the hourly profile, arrival times uniform inside the hour."""
+    the hourly profile, arrival times uniform inside the hour.
+
+    Demand levels are nested by thinning: candidates are drawn once at
+    MAX_DEMAND_SCALE times the base rate and each is kept with probability
+    demand_scale / MAX_DEMAND_SCALE (a thinned Poisson process is Poisson).
+    The same seed at 1.0x and 1.4x therefore shares every 1.0x request and
+    adds new ones on top, so a demand sweep compares like with like."""
+    if not 0 < demand_scale <= MAX_DEMAND_SCALE:
+        raise ValueError(f"demand_scale must be in (0, {MAX_DEMAND_SCALE}]")
     dcfg = cfg["demand"]
     profile = np.asarray(dcfg["hourly_profile"], dtype=float)
     profile = profile / profile.sum()
-    lam = dcfg["requests_per_day"] * demand_scale * profile
+    lam = dcfg["requests_per_day"] * MAX_DEMAND_SCALE * profile
+    keep = demand_scale / MAX_DEMAND_SCALE
     site_w = np.array([s.weight for s in sites])
     site_p = site_w / site_w.sum()
 
@@ -234,7 +246,9 @@ def _gen_requests(cfg: dict, sites: tuple[Site, ...], classes, rng, demand_scale
             pr_p = np.array(list(mix.values()), dtype=float)
             pr = Priority(pr_names[rng.choice(len(pr_names), p=pr_p / pr_p.sum())])
             lo, hi = classes[pr].payload_kg
-            reqs.append((t, site, pr, round(rng.uniform(lo, hi), 2)))
+            kg = round(rng.uniform(lo, hi), 2)
+            if rng.random() < keep:          # drawn for every candidate, kept or not
+                reqs.append((t, site, pr, kg))
 
     reqs.sort(key=lambda x: x[0])
     out = []
@@ -283,8 +297,12 @@ def make_scenario(
     disruptions: bool = True,
 ) -> Scenario:
     """Build one simulated operating day. `seed` controls demand, weather and
-    disruption draws; the network (nests, sites) is fixed by the config."""
-    rng = np.random.default_rng(seed)
+    disruption draws; the network (nests, sites) is fixed by the config.
+
+    Demand, weather and charger faults each draw from their own stream
+    (spawned from `seed`), so changing one, e.g. the demand level, leaves
+    the others exactly as they were: sensitivity sweeps stay paired."""
+    demand_rng, weather_rng, fault_rng = (np.random.default_rng(s) for s in np.random.SeedSequence(seed).spawn(3))
     spec = AircraftSpec(**cfg.get("aircraft", {}))
     classes = dict(DEFAULT_CLASSES)
     for name, over in cfg.get("priority_classes", {}).items():
@@ -294,8 +312,8 @@ def make_scenario(
     sites = _gen_sites(cfg, nests)
     start_h, end_h = cfg["horizon"]["start_hour"], cfg["horizon"]["end_hour"]
     hours = end_h - start_h
-    requests = _gen_requests(cfg, sites, classes, rng, demand_scale)
-    weather = _gen_weather(cfg, hours, rng, wind_scale)
+    requests = _gen_requests(cfg, sites, classes, demand_rng, demand_scale)
+    weather = _gen_weather(cfg, hours, weather_rng, wind_scale)
 
     dcfg = cfg.get("disruptions", {})
     dis = Disruptions(
@@ -315,9 +333,9 @@ def make_scenario(
 
     faults = []
     for n in nests:
-        if rng.random() < dis.charger_fault_prob:
-            st = int(rng.uniform(0, hours * 60 - 60))
-            faults.append((n.id, st, st + int(rng.uniform(*dis.charger_fault_min))))
+        if fault_rng.random() < dis.charger_fault_prob:
+            st = int(fault_rng.uniform(0, hours * 60 - 60))
+            faults.append((n.id, st, st + int(fault_rng.uniform(*dis.charger_fault_min))))
 
     return Scenario(
         name=cfg.get("name", "scenario"),

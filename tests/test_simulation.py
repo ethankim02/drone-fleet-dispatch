@@ -145,8 +145,7 @@ def test_abort_draws_are_common_across_policies(cfg):
 def test_rolling_planner_does_not_read_the_hold_schedule(cfg):
     """The first plan of the day must not depend on when a storm will hit or
     end: that is information the operations center does not have."""
-    scn = make_scenario(cfg, seed=4)
-    assert scn.weather.holds
+    scn = next(x for x in (make_scenario(cfg, seed=k) for k in range(50)) if x.weather.holds)
     no_holds = replace(scn, weather=replace(scn.weather, holds=()))
     plans = []
     for s in (scn, no_holds):

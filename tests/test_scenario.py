@@ -25,7 +25,7 @@ def test_requests_are_consistent(cfg):
 
 
 def test_labs_never_order_stat(cfg):
-    scn = make_scenario(cfg, seed=4, demand_scale=3.0)
+    scn = make_scenario(cfg, seed=4, demand_scale=2.0)
     for r in scn.requests:
         if scn.site(r.site_id).kind == "lab":
             assert r.priority != Priority.STAT
@@ -42,3 +42,13 @@ def test_disruption_free_day_has_perfect_forecast(cfg):
     assert scn.weather.actual == scn.weather.forecast
     assert scn.weather.holds == () and scn.charger_faults == ()
     assert scn.disruptions.abort_prob == 0
+
+
+def test_demand_levels_are_nested_and_leave_weather_alone(cfg):
+    """A demand sweep must compare like with like: the 1.0x day's requests
+    are a subset of the 1.4x day's, and weather and charger faults do not
+    change with demand."""
+    lo, hi = make_scenario(cfg, seed=7), make_scenario(cfg, seed=7, demand_scale=1.4)
+    key = lambda scn: {(r.release, r.site_id, r.priority, r.payload_kg) for r in scn.requests}
+    assert key(lo) < key(hi)
+    assert lo.weather == hi.weather and lo.charger_faults == hi.charger_faults

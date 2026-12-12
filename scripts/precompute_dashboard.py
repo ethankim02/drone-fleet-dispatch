@@ -17,7 +17,7 @@ from dronedispatch.metrics import kpis, sorties_frame  # noqa: E402
 from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
 from dronedispatch.simulation import simulate  # noqa: E402
 
-SEED = 17         # median day of the 30-day benchmark (see make_figures.median_day)
+SEED = 13         # median day of the 30-day benchmark (see make_figures.median_day)
 DASHBOARD_POLICIES = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling", "CP-SAT rolling+Protect1"]
 
 

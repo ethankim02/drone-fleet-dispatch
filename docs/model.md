@@ -129,13 +129,15 @@ charger fault, drone back from inspection). Only sorties whose takeoff time has
 come are executed; everything else is re-planned with the newest information.
 The previous plan is passed as a solution hint, which keeps consecutive plans
 stable and makes CP-SAT start from a good incumbent. Each re-solve gets a
-budget of 0.5 units of CP-SAT *deterministic* time (about 0.3-1 s of wall
-time on one core) rather than a wall-clock limit, so every run is reproducible
+budget of 0.5 units of CP-SAT *deterministic* time rather than a wall-clock
+limit (wall time per re-plan grows with the number of open requests; see the
+README for measured values), so every run is reproducible
 bit for bit on any machine (a wall-clock cap of 60x that budget only guards
-against a badly overloaded machine). If a re-solve ever returns no solution,
-the dispatcher keeps executing its previous plan for the requests that are
-still open and the day's KPIs count the event (`solver_no_solution`; zero in
-every run reported here).
+against a badly overloaded machine; the KPIs count every re-plan it cuts
+short as `solver_wall_cap_hits`; zero in every run reported here). If a
+re-solve ever returns no solution, the dispatcher keeps executing its previous
+plan for the requests that are still open and the day's KPIs count the event
+(`solver_no_solution`; also zero in every run reported here).
 
 **Value of a demand forecast.** `RollingCPSAT(lookahead_min=N)` is a thought
 experiment, not a deployable policy: the planner also sees every request that
@@ -155,3 +157,14 @@ demand, weather, charger faults and each sortie's abort draw (keyed by request
 and attempt) are identical across policies. Differences are reported as
 paired means over days with a 95% Student-t interval ($n-1$ degrees of
 freedom).
+
+Demand, weather and charger faults draw from separate random streams
+(`numpy.random.SeedSequence(seed).spawn(3)`), and every demand level is a
+thinning of one candidate stream drawn at 2x the base rate (each candidate is
+kept with probability `demand_scale / 2`). So the 1.0x day is a subset of the
+1.2x and 1.4x days, under the same weather and faults, and the demand sweep
+is paired the same way as the policy comparison. A test checks both.
+
+The README reports a few dozen intervals without a multiple-comparison
+correction; the headline differences clear zero by a wide margin, and
+intervals that only just clear it are described as suggestive.

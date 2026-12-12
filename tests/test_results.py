@@ -11,15 +11,26 @@ from dronedispatch.scenario import make_scenario
 from dronedispatch.simulation import simulate
 
 CSV = Path(__file__).resolve().parents[1] / "results/benchmark.csv"
+METRICS = ("sla_rate", "weighted_service", "sorties", "aborts", "reserve_breaches", "p95_min")
+
+
+def _check(cfg, seed, policy):
+    row = pd.read_csv(CSV).query("seed == @seed and policy == @policy").iloc[0]
+    k = kpis(simulate(make_scenario(cfg, seed=seed), POLICIES[policy]()))
+    for m in METRICS:
+        assert k[m] == pytest.approx(row[m], abs=1e-9), m
 
 
 @pytest.mark.skipif(not CSV.exists(), reason="run `make benchmark` first")
 @pytest.mark.parametrize("policy", ["FIFO", "Priority", "Priority + nearest nest"])
 def test_benchmark_day_reproduces(cfg, policy):
-    row = pd.read_csv(CSV).query("seed == 3 and policy == @policy").iloc[0]
-    k = kpis(simulate(make_scenario(cfg, seed=3), POLICIES[policy]()))
-    for m in ("sla_rate", "weighted_service", "sorties", "aborts", "reserve_breaches", "p95_min"):
-        assert k[m] == pytest.approx(row[m], abs=1e-9), m
+    _check(cfg, 3, policy)
+
+
+@pytest.mark.skipif(not CSV.exists(), reason="run `make benchmark` first")
+def test_cpsat_benchmark_day_reproduces(cfg):
+    # day 5 is the benchmark's lightest day for the solver (a few seconds)
+    _check(cfg, 5, "CP-SAT rolling")
 
 
 @pytest.mark.parametrize("name", ["engine_out.csv", "wind_shift.csv"])

@@ -46,7 +46,7 @@ POLICY_FACTORY = {
     "CP-SAT rolling+Protect1": lambda: RollingCPSAT(time_limit_s=0.5, protect=1),
 }
 BASE_DAY = pd.Timestamp("2026-01-01")
-DEFAULT_SEED = 17     # median benchmark day (scripts/make_figures.py: median_day)
+DEFAULT_SEED = 13     # median benchmark day (scripts/make_figures.py: median_day)
 DEFAULT_POLICIES = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling"]
 
 
@@ -85,7 +85,7 @@ def circle(lat, lon, r_km, n=72):
 cfg = config()
 st.sidebar.title("Scenario")
 seed = st.sidebar.number_input("Day (random seed)", 0, 999, DEFAULT_SEED,
-                               help="Demand, weather and disruption draws. Day 17 is the median benchmark day.")
+                               help="Demand, weather and disruption draws. Day 13 is the median benchmark day.")
 demand = st.sidebar.slider("Demand multiplier", 0.5, 1.6, 1.0, 0.1, help="1.0 = 240 requests per day")
 wind = st.sidebar.slider("Mean wind multiplier", 0.0, 2.5, 1.0, 0.25)
 disruptions = st.sidebar.toggle("Disruptions (storms, aborts, charger faults, forecast error)", True)

@@ -17,7 +17,7 @@ import pandas as pd  # noqa: E402
 
 from dronedispatch.energy import max_radius_km  # noqa: E402
 from dronedispatch.experiments import mean_ci, paired_diff  # noqa: E402
-from dronedispatch.geo import offset_point  # noqa: E402
+from dronedispatch.geo import haversine_m, offset_point  # noqa: E402
 from dronedispatch.policies import NearestNestPriority, PriorityGreedy, RollingCPSAT  # noqa: E402
 from dronedispatch.scenario import load_config, make_scenario  # noqa: E402
 from dronedispatch.simulation import simulate  # noqa: E402
@@ -182,6 +182,8 @@ def schedule_example(cfg, seed=None):
     scn = make_scenario(cfg, seed=seed)
     fig, axes = plt.subplots(3, 1, figsize=(12, 9.5), sharex=True)
     town = {n.id: n.name.split("(")[-1].rstrip(")") for n in scn.nests}
+    nearest = {st.id: min(scn.nests, key=lambda n: haversine_m(*n.latlon, *st.latlon)).id for st in scn.sites}
+    site_of = {r.id: r.site_id for r in scn.requests}
     for ax, pol in zip(axes, [PriorityGreedy(), NearestNestPriority(), RollingCPSAT(time_limit_s=0.5)]):
         res = simulate(scn, pol)
         units = [(n.id, i) for n in scn.nests for i in range(n.drones)]
@@ -189,22 +191,29 @@ def schedule_example(cfg, seed=None):
         for s in res.sorties:
             y = idx[(s.nest, s.drone)]
             color = "#9c9c9c" if s.aborted else PRIORITY_HEX[s.priority]
-            ax.barh(y, s.land - s.takeoff, left=s.takeoff, height=0.7, color=color, edgecolor="white", linewidth=0.6)
+            far = s.nest != nearest[site_of[s.req]]
+            ax.barh(y, s.land - s.takeoff, left=s.takeoff, height=0.7, color=color, edgecolor="white", linewidth=0.6,
+                    hatch="////" if far else None)
         for a, b in scn.weather.holds:
             ax.axvspan(a, b, color=GRID, zorder=0)
             ax.text((a + b) / 2, len(units) - 0.4, "storm hold", ha="center", fontsize=8, color=MUTED)
         missed = sum(1 for r in scn.requests if res.outcome.get(r.id) != "served")
         stat_miss = sum(1 for r in scn.requests if r.priority.value == "STAT" and res.outcome.get(r.id) != "served")
         ax.set_yticks(range(len(units)), [f"{town[n]} #{i + 1}" for n, i in units], fontsize=7)
-        ax.set_title(f"{res.policy}: {missed} of {len(scn.requests)} requests late or missed ({stat_miss} STAT)",
+        n_far = sum(s.nest != nearest[site_of[s.req]] for s in res.sorties)
+        ax.set_title(f"{res.policy}: {missed} of {len(scn.requests)} requests late or missed ({stat_miss} STAT); "
+                     f"{n_far} of {len(res.sorties)} sorties from a farther nest (hatched)",
                      loc="left", color=TEXT, fontsize=10)
         ax.grid(axis="y", visible=False)
     ticks = np.arange(0, scn.horizon + 1, 120)
     axes[-1].set_xticks(ticks, [scn.clock(t) for t in ticks])
     fig.suptitle(f"A typical benchmark day (seed {seed}): one row per drone, one bar per sortie (takeoff to landing)",
                  x=0.01, ha="left", color=TEXT, fontsize=10)
-    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in PRIORITY_HEX.values()] + [plt.Rectangle((0, 0), 1, 1, color="#9c9c9c")]
-    axes[0].legend(handles, list(PRIORITY_HEX) + ["aborted"], ncol=4, loc="upper right", bbox_to_anchor=(1, 1.25), fontsize=8)
+    handles = ([plt.Rectangle((0, 0), 1, 1, color=c) for c in PRIORITY_HEX.values()]
+               + [plt.Rectangle((0, 0), 1, 1, color="#9c9c9c"),
+                  plt.Rectangle((0, 0), 1, 1, facecolor=MUTED, edgecolor="white", hatch="////")])
+    axes[0].legend(handles, list(PRIORITY_HEX) + ["aborted", "farther nest"], ncol=5, loc="upper right",
+                   bbox_to_anchor=(1, 1.25), fontsize=8)
     fig.tight_layout()
     fig.savefig(FIG / "schedule_example.png")
     plt.close(fig)

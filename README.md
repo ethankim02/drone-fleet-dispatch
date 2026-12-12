@@ -369,12 +369,13 @@ Full formulation: **[docs/model.md](docs/model.md)**. In short:
 python -m venv .venv && source .venv/bin/activate
 make install                            # pinned versions (requirements-dev.txt)
 
-make test                               # 53 tests, ~2 min
+make test                               # 60 tests, ~2 min
 make quick                              # 3-day benchmark, ~3 min, results/quick.csv
 make alfa-data alfa                     # CMU ALFA: 272 MB download (MD5-checked), checks + figure, ~1 min
 make engine-out                         # propulsion-loss sweep, 30 days, ~75 min on 4 cores
 make wind-shift                         # in-flight wind-change sweep, 30 days, ~60 min on 4 cores
-streamlit run app/streamlit_app.py      # dashboard; the default day is precomputed
+make dashboard-cache                    # precompute the dashboard's default day (a few minutes; not committed)
+streamlit run app/streamlit_app.py      # dashboard; without the cache the first view is simulated live (1-3 min)
 make results                            # every experiment and figure (~5 h on 4 cores)
 ```
 
@@ -399,7 +400,7 @@ src/dronedispatch/
   alfa.py          CMU ALFA loader and real-flight checks (ground speed, wind drift, engine-out glide)
 scripts/           benchmark, clean days, sensitivity, ALFA download/checks, engine-out and wind-change sweeps, figures, dashboard cache
 results/           every CSV the README numbers come from
-app/               Streamlit dashboard (+ precomputed default view in app/cache)
+app/               Streamlit dashboard (make dashboard-cache writes its default view to app/cache, git-ignored)
 tests/             model, simulator, invariant and reproducibility tests
 ```
 
@@ -414,3 +415,7 @@ statistics (`results/alfa_*.csv`) are committed.
 > Keipour, A., Mousaei, M., & Scherer, S. (2021). ALFA: A dataset for UAV
 > fault and anomaly detection. *The International Journal of Robotics
 > Research*, 40(2-3), 515-520.
+
+## Licence
+
+Code: MIT ([LICENSE](LICENSE)). Data credits as above.

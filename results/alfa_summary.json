@@ -1,0 +1,94 @@
+{
+  "flights": 47,
+  "faults": {
+    "engine": 23,
+    "aileron": 8,
+    "rudder": 3,
+    "elevator": 2,
+    "null": 11
+  },
+  "groundspeed": {
+    "windows": 123,
+    "flights": 39,
+    "airspeed_cmd_median": 15.999308163746425,
+    "median_shortfall_takeoff": -0.30068763366978146,
+    "p95_shortfall_takeoff": 2.617606099146107,
+    "p95_shortfall_takeoff_ci": [
+      1.4057592836624193,
+      3.387215935268431
+    ],
+    "share_shortfall_over_2ms": 0.08130081300813008,
+    "share_shortfall_over_2ms_ci": [
+      0.03305785123966942,
+      0.13709677419354838
+    ],
+    "p95_shortfall_concurrent": 1.7738170662245727,
+    "rmse_takeoff": 2.3413499525213295,
+    "rmse_concurrent": 1.5772388985957118,
+    "max_window_age_s": 130.0
+  },
+  "wind_drift": {
+    "30": {
+      "flights": 45,
+      "median_p50": 0.4609500020966882,
+      "median_p95": 0.824071028233791,
+      "worst_flight_p95": 6.208235736058247,
+      "flights_p95_over_2ms": 7
+    },
+    "60": {
+      "flights": 36,
+      "median_p50": 0.8459311944116511,
+      "median_p95": 1.054722582799282,
+      "worst_flight_p95": 8.539184251325816,
+      "flights_p95_over_2ms": 9
+    },
+    "90": {
+      "flights": 23,
+      "median_p50": 0.7805376462142052,
+      "median_p95": 1.140039970234985,
+      "worst_flight_p95": 10.016609545147222,
+      "flights_p95_over_2ms": 9
+    },
+    "120": {
+      "flights": 4,
+      "median_p50": 0.7110950556887246,
+      "median_p95": 1.0916396196034974,
+      "worst_flight_p95": 1.2895539588976583,
+      "flights_p95_over_2ms": 0
+    }
+  },
+  "engine_out": {
+    "flights": 23,
+    "glide_ratio_median": 7.377255389261499,
+    "glide_ratio_range": [
+      4.111687190157839,
+      18.857386907561533
+    ],
+    "sink_ms_median": 1.8677719941444975,
+    "observed_s_median": 14.952349729999995,
+    "glide_range_km_at_120m": 0.8852706467113799
+  },
+  "wind_shift_90s_quantiles_ms": [
+    0.03,
+    0.262,
+    0.326,
+    0.42,
+    0.489,
+    0.576,
+    0.621,
+    0.674,
+    0.725,
+    0.788,
+    0.865,
+    1.029,
+    1.164,
+    1.345,
+    1.763,
+    1.971,
+    2.071,
+    2.399,
+    2.863,
+    4.332,
+    8.857
+  ]
+}

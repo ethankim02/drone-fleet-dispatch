@@ -102,6 +102,34 @@ class Disruptions:
     abort_repair_min: tuple[int, int] = (60, 120)   # inspection downtime after an abort
     charger_fault_prob: float = 0.0   # per nest per day: one charger offline
     charger_fault_min: tuple[int, int] = (90, 240)
+    # Share of aborts that are a propulsion loss (engine/motor out). Such an
+    # aircraft cannot fly home: it glides down where the fault happened and is
+    # lost for the rest of the day with its pack, unless the nest is within
+    # glide range. 0 keeps every abort a "fly back and inspect" event (the
+    # benchmark's assumption). Glide ratio from CMU ALFA engine-out flights
+    # (median 7.4 over 23 flights, scripts/run_alfa.py).
+    abort_engine_frac: float = 0.0
+    glide_ratio: float = 7.4
+    cruise_agl_m: float = 120.0
+    glide_sink_ms: float = 1.9
+    # In-flight wind change (opt-in). The benchmark flies the whole sortie in
+    # the wind of its takeoff hour. With a quantile table here, the wind
+    # changes at the drop point by a vector of random direction whose size is
+    # drawn from it (x wind_shift_scale); the return leg flies in the new wind.
+    # Table: CMU ALFA, change over 90 s (results/alfa_summary.json). Empty = off.
+    wind_shift_quantiles_ms: tuple[float, ...] = ()
+    wind_shift_scale: float = 1.0
+
+    @property
+    def glide_range_km(self) -> float:
+        return self.glide_ratio * self.cruise_agl_m / 1000.0
+
+    def wind_shift_ms(self, u: float) -> float:
+        """Size of the in-flight wind change for a uniform draw u (0 if off)."""
+        q = self.wind_shift_quantiles_ms
+        if not q or self.wind_shift_scale == 0:
+            return 0.0
+        return float(np.interp(u, np.linspace(0, 1, len(q)), q)) * self.wind_shift_scale
 
 
 @dataclass(frozen=True)
@@ -275,6 +303,12 @@ def make_scenario(
         abort_repair_min=tuple(dcfg.get("abort_repair_min", (60, 120))),
         charger_fault_prob=dcfg.get("charger_fault_prob", 0.0),
         charger_fault_min=tuple(dcfg.get("charger_fault_min", (90, 240))),
+        abort_engine_frac=dcfg.get("abort_engine_frac", 0.0),
+        glide_ratio=dcfg.get("glide_ratio", 7.4),
+        cruise_agl_m=dcfg.get("cruise_agl_m", 120.0),
+        glide_sink_ms=dcfg.get("glide_sink_ms", 1.9),
+        wind_shift_quantiles_ms=tuple(dcfg.get("wind_shift_quantiles_ms", ())),
+        wind_shift_scale=dcfg.get("wind_shift_scale", 1.0),
     ) if disruptions else Disruptions()
     if not disruptions:
         weather = WeatherDay(weather.forecast, weather.forecast, ())

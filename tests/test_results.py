@@ -20,3 +20,19 @@ def test_benchmark_day_reproduces(cfg, policy):
     k = kpis(simulate(make_scenario(cfg, seed=3), POLICIES[policy]()))
     for m in ("sla_rate", "weighted_service", "sorties", "aborts", "reserve_breaches", "p95_min"):
         assert k[m] == pytest.approx(row[m], abs=1e-9), m
+
+
+@pytest.mark.parametrize("name", ["engine_out.csv", "wind_shift.csv"])
+def test_opt_in_sweeps_reproduce_the_benchmark_when_off(name):
+    """Each opt-in disruption sweep's 'off' rows are the benchmark's days."""
+    path = CSV.parent / name
+    if not (CSV.exists() and path.exists()):
+        pytest.skip(f"run the sweep that writes results/{name}")
+    df = pd.read_csv(path)
+    # the first setting swept is the base case (engine_out.csv also sweeps a
+    # higher abort rate, whose 0-share rows are not benchmark days)
+    off = df[(df.param == df.param.iloc[0]) & (df.value == 0)]
+    m = off.merge(pd.read_csv(CSV), on=["policy", "seed"], suffixes=("", "_b"))
+    assert len(m) == len(off) >= 30
+    for c in ("weighted_service", "sla_rate", "sorties", "aborts", "p95_min"):
+        assert (m[c] - m[c + "_b"]).abs().max() < 1e-9, c

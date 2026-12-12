@@ -39,6 +39,10 @@ def _one_day(args) -> list[dict]:
         scn = scn.with_fleet(**overrides["fleet"])
     if "spec" in overrides:
         scn = replace(scn, spec=replace(scn.spec, **overrides["spec"]))
+    if "disruptions" in overrides and isinstance(overrides["disruptions"], dict):
+        raise ValueError("use 'abort_model' for disruption parameters")
+    if "abort_model" in overrides:
+        scn = replace(scn, disruptions=replace(scn.disruptions, **overrides["abort_model"]))
     if "wind_margin_ms" in overrides:
         scn = replace(scn, wind_margin_ms=overrides["wind_margin_ms"])
     rows = []

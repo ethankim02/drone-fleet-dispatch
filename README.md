@@ -47,8 +47,8 @@ else in the queue?*
    engine cut, the aircraft glided 7.4 m per metre of height (23 flights),
    about 0.9 km from 120 m. The benchmark's assumption that every abort flies
    home is therefore optimistic for propulsion faults. If all 1.5% of aborts
-   were propulsion losses, rolling CP-SAT would lose 2.5 ± 1.9 pts of weighted
-   service. At a 4.5% abort rate it would lose 12.2 ± 5.3 pts. The policy
+   were propulsion losses, rolling CP-SAT would lose 2.5 ± 0.9 pts of weighted
+   service. At a 4.5% abort rate it would lose 11.9 ± 2.8 pts. The policy
    ranking does not change.
 
 ![schedule](docs/figures/schedule_example.png)
@@ -205,7 +205,7 @@ glided a median 7.4 m per metre of height lost (range 4.1–18.9, sinking
 above ground that is about 0.9 km. The benchmark treats every abort as "fly
 back to the nest, inspect for 1–2 h". A propulsion loss farther than about
 0.9 km from the nest instead puts the aircraft down off-site. With sites up
-to 36 km away, that was 92% of propulsion-loss aborts in the sweep below.
+to 36 km away, that was 91% of propulsion-loss aborts in the sweep below.
 
 **What that does to the service.** The simulator now has an opt-in
 propulsion-loss model (`disruptions.abort_engine_frac`, off by default, so
@@ -214,22 +214,24 @@ every number above is unchanged; the 0-share rows below reproduce
 aircraft would have turned back. Beyond glide range, the drone and its pack
 are out for the rest of the day and the request is re-queued. ALFA cannot
 say what share of aborts are propulsion losses, so the table sweeps it over
-the first 10 benchmark days (`make engine-out`; paired differences in
+the 30 benchmark days (`make engine-out`; paired differences in
 weighted service vs the same days with no propulsion losses, mean ± 95%
 t-interval):
 
 | Abort rate | Propulsion-loss share | Aircraft lost / day (of 12) | Priority | Nearest nest | CP-SAT rolling |
 |---|---|---|---|---|---|
-| 1.5% (base) | 50% | 1.0–1.4 | −0.8 ± 1.0 pts | −1.1 ± 0.9 pts | −1.3 ± 1.3 pts |
-| 1.5% (base) | 100% | 1.9–2.5 | −2.2 ± 2.2 pts | −1.8 ± 1.6 pts | −2.5 ± 1.9 pts |
-| 4.5% | 100% | 6.5–7.0 | −10.8 ± 5.6 pts | −13.7 ± 6.1 pts | −12.2 ± 5.3 pts |
+| 1.5% (base) | 50% | 1.4–1.7 | −0.6 ± 0.6 pts | −1.4 ± 0.6 pts | −1.0 ± 0.6 pts |
+| 1.5% (base) | 100% | 2.5–2.9 | −2.1 ± 1.1 pts | −2.5 ± 1.0 pts | −2.5 ± 0.9 pts |
+| 4.5% | 100% | 6.4–7.1 | −9.4 ± 2.0 pts | −13.2 ± 2.9 pts | −11.9 ± 2.8 pts |
 
 At the base abort rate, losing aircraft costs at most a few points. Losing a
 drone and a pack is far worse than a 1–2 h inspection, but it happens about
 twice a day. At three times the abort rate it dominates every other
-disruption in the model. In every row the gap between CP-SAT and the nearest-nest
-rule stays within 1 pt on average, and its 95% interval includes zero. The
-ranking of policies does not change.
+disruption in the model. At the base abort rate the gap between CP-SAT and
+the nearest-nest rule stays under 1 pt and its 95% interval includes zero.
+At 4.5% with every abort a propulsion loss, CP-SAT keeps 1.9 ± 1.6 pts more
+than the nearest-nest rule: with aircraft scarce, re-planning which nest
+serves which request starts to pay. The ranking of policies does not change.
 The operational lessons are about the aircraft: spare airframes and packs at
 each nest, and a recovery process for off-site landings.
 
@@ -337,7 +339,7 @@ make install                            # pinned versions (requirements-dev.txt)
 make test                               # 53 tests, ~2 min
 make quick                              # 3-day benchmark, ~3 min, results/quick.csv
 make alfa-data alfa                     # CMU ALFA: 272 MB download (MD5-checked), checks + figure, ~1 min
-make engine-out                         # propulsion-loss sweep, ~25 min on 4 cores
+make engine-out                         # propulsion-loss sweep, 30 days, ~75 min on 4 cores
 streamlit run app/streamlit_app.py      # dashboard; the default day is precomputed
 make results                            # every experiment and figure (~3 h on 4 cores)
 ```

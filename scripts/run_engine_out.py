@@ -6,7 +6,7 @@ engine-cut flights glide about 7.4 m per metre of height, i.e. ~0.9 km from
 off-site: it and its pack are gone for the day. ALFA cannot say what share
 of aborts are propulsion losses (its faults were injected), so this sweeps it.
 
-    python scripts/run_engine_out.py --seeds 10
+    python scripts/run_engine_out.py --seeds 30
 """
 import argparse
 import time
@@ -21,7 +21,7 @@ POLICIES = ["Priority", "Priority + nearest nest", "CP-SAT rolling"]
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=ROOT / "configs/austin_medical.yaml")
-    ap.add_argument("--seeds", type=int, default=10)
+    ap.add_argument("--seeds", type=int, default=30)
     ap.add_argument("--processes", type=int, default=4)
     ap.add_argument("--out", default=ROOT / "results/engine_out.csv")
     a = ap.parse_args()

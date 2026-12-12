@@ -26,8 +26,8 @@ alfa-data:      ## CMU ALFA processed.zip (272 MB, MD5-checked); keeps 9 CSV top
 alfa:           ## real-flight checks against ALFA: results/alfa_*.csv, docs/figures/alfa_checks.png
 	$(PY) scripts/run_alfa.py
 
-engine-out:     ## abort model with propulsion losses (ALFA glide ratio), 10 days x 3 policies
-	$(PY) scripts/run_engine_out.py --seeds 10
+engine-out:     ## abort model with propulsion losses (ALFA glide ratio), 30 days x 3 policies
+	$(PY) scripts/run_engine_out.py --seeds 30
 
 figures:
 	$(PY) scripts/make_figures.py

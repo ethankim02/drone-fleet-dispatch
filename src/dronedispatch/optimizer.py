@@ -91,6 +91,7 @@ class PlanResult:
     wall_s: float
     n_options: int
     relaxed_bound: float = math.inf
+    hit_wall_cap: bool = False      # stopped by the wall-clock safety net: not reproducible
 
     @property
     def best_bound(self) -> float:
@@ -292,7 +293,8 @@ def solve(
 
     solver = cp_model.CpSolver()
     solver.parameters.max_deterministic_time = time_limit_s
-    solver.parameters.max_time_in_seconds = 60 * time_limit_s
+    wall_cap = 60 * time_limit_s
+    solver.parameters.max_time_in_seconds = wall_cap
     solver.parameters.num_workers = workers
     # parallel search is only reproducible when the workers are interleaved
     solver.parameters.interleave_search = workers > 1
@@ -310,7 +312,7 @@ def solve(
     else:
         obj, bnd = float("nan"), float("nan")
     return PlanResult(out, solver.StatusName(status), obj, bnd, time.perf_counter() - t0, len(options),
-                      capacity_free_bound(options))
+                      capacity_free_bound(options), hit_wall_cap=solver.wall_time >= 0.99 * wall_cap)
 
 
 def assign_units(intervals: list[tuple[int, int, object]], capacity: int) -> dict[object, int]:

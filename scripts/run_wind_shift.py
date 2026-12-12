@@ -33,10 +33,12 @@ if __name__ == "__main__":
     a = ap.parse_args()
     cfg = load_config(a.config)
     q = tuple(json.loads(Path(a.alfa_summary).read_text())["wind_shift_90s_quantiles_ms"])
-    grid = [({"abort_model": {"wind_shift_quantiles_ms": q if s else (), "wind_shift_scale": s}},
+    # scale 0 is the benchmark day itself, so it shares its cached runs
+    grid = [({"abort_model": {"wind_shift_quantiles_ms": q, "wind_shift_scale": s}} if s else {},
              {"param": "in-flight wind change, x ALFA 90 s", "value": s}) for s in SCALES]
     t0 = time.time()
-    df = run_grid(cfg, range(a.first_seed, a.first_seed + a.seeds), grid, POLICIES, a.processes)
+    df = run_grid(cfg, range(a.first_seed, a.first_seed + a.seeds), grid, POLICIES, a.processes,
+                  cache_dir=ROOT / "results/.runs")
     Path(a.out).parent.mkdir(exist_ok=True)
     df.to_csv(a.out, index=False)
     cols = ["weighted_service", "sla_rate", "reserve_breaches", "aircraft_lost", "min_landing_soc", "energy_kwh"]

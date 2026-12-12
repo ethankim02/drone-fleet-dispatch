@@ -10,19 +10,9 @@ import hashlib
 import pickle
 from pathlib import Path
 
+from dronedispatch.experiments import code_version
+
 CACHE = Path(__file__).resolve().parent / "cache"
-SRC = Path(__file__).resolve().parents[1] / "src" / "dronedispatch"
-
-
-def code_version() -> str:
-    """Hash of the simulator and policy source, part of every cache key, so a
-    code change can never be served stale results: the old files simply stop
-    matching and the view is simulated live until the cache is rebuilt."""
-    h = hashlib.sha1()
-    for f in sorted(SRC.glob("*.py")):
-        h.update(f.name.encode())
-        h.update(f.read_bytes().replace(b"\r\n", b"\n"))
-    return h.hexdigest()[:12]
 
 
 def default_fleet_items(cfg: dict) -> tuple:

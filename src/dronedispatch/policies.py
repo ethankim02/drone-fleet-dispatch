@@ -199,6 +199,7 @@ class RollingCPSAT:
                         workers=self.workers, hint=self.plan, seed=sim.scn.seed, protect=self.protect)
             sim.solver_calls += 1
             sim.solver_time_s += res.wall_s
+            sim.solver_wall_cap_hits += res.hit_wall_cap
             if res.status in ("OPTIMAL", "FEASIBLE"):
                 self.plan = {a.req: (a.nest, a.takeoff) for a in res.assignments.values()}
             else:

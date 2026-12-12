@@ -28,14 +28,15 @@ if __name__ == "__main__":
     cfg = load_config(a.config)
     grid = []
     for frac in (0.0, 0.5, 1.0):
-        grid.append(({"abort_model": {"abort_engine_frac": frac}},
+        # the 0 setting is the benchmark day itself, so it shares its cached runs
+        grid.append(({"abort_model": {"abort_engine_frac": frac}} if frac else {},
                      {"param": "share of aborts that are propulsion losses", "value": frac}))
     # same, with aborts three times as frequent (4.5% of sorties)
     for frac in (0.0, 1.0):
         grid.append(({"abort_model": {"abort_engine_frac": frac, "abort_prob": 0.045}},
                      {"param": "propulsion-loss share, abort rate 4.5%", "value": frac}))
     t0 = time.time()
-    df = run_grid(cfg, range(a.seeds), grid, POLICIES, a.processes)
+    df = run_grid(cfg, range(a.seeds), grid, POLICIES, a.processes, cache_dir=ROOT / "results/.runs")
     Path(a.out).parent.mkdir(exist_ok=True)
     df.to_csv(a.out, index=False)
     print(df.groupby(["param", "value", "policy"])[["weighted_service", "sla_rate", "aborts", "aircraft_lost"]]

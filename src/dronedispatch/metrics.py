@@ -69,4 +69,7 @@ def kpis(res: DayResult) -> dict:
     # wall time of one re-plan: what a dispatcher would wait for a new plan
     out["solver_s_per_call"] = res.solver_time_s / res.solver_calls if res.solver_calls else math.nan
     out["solver_no_solution"] = res.solver_failures
+    # re-plans cut short by the wall-clock safety net rather than the
+    # deterministic budget; any non-zero value means the day may not replay
+    out["solver_wall_cap_hits"] = res.solver_wall_cap_hits
     return out

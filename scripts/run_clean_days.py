@@ -9,31 +9,15 @@ measures what a perfect short-term demand forecast would buy.
     python scripts/run_clean_days.py --seeds 10
 """
 import argparse
-from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
 from pathlib import Path
 
-import pandas as pd
-
-from dronedispatch.experiments import POLICIES, paired_diff
-from dronedispatch.metrics import kpis
-from dronedispatch.scenario import load_config, make_scenario
-from dronedispatch.simulation import simulate
+from dronedispatch.experiments import paired_diff, run_grid
+from dronedispatch.scenario import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 # protection levels only matter when disruptions take capacity away
 CLEAN_DAY_POLICIES = ["FIFO", "Priority", "Priority + nearest nest", "CP-SAT rolling",
                       "CP-SAT rolling, sees 30 min ahead", "CP-SAT rolling, sees 60 min ahead"]
-
-
-def one_run(args):
-    cfg, seed, name = args
-    scn = replace(make_scenario(cfg, seed=seed, disruptions=False), wind_margin_ms=0.0)
-    k = kpis(simulate(scn, POLICIES[name]()))
-    k["policy"] = name
-    print(seed, name, round(k["weighted_service"], 4), flush=True)
-    return k
-
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -42,10 +26,9 @@ if __name__ == "__main__":
     ap.add_argument("--processes", type=int, default=4)
     a = ap.parse_args()
     cfg = load_config(a.config)
-    jobs = [(cfg, s, n) for s in range(a.seeds) for n in CLEAN_DAY_POLICIES]
-    with ProcessPoolExecutor(a.processes) as ex:
-        rows = list(ex.map(one_run, jobs))
-    df = pd.DataFrame(rows)
+    clean = {"disruptions": False, "wind_margin_ms": 0.0}
+    df = run_grid(cfg, range(a.seeds), [(clean, {})], CLEAN_DAY_POLICIES, a.processes,
+                  cache_dir=ROOT / "results/.runs")
     out = ROOT / "results/clean_days.csv"
     out.parent.mkdir(exist_ok=True)
     df.to_csv(out, index=False)

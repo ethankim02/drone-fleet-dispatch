@@ -43,7 +43,7 @@ if __name__ == "__main__":
     for w in (1.5, 2.0):
         grid.append(({"wind_scale": w}, {"param": "mean wind multiplier", "value": w}))
     t0 = time.time()
-    df = run_grid(cfg, range(a.seeds), grid, POLICIES, a.processes)
+    df = run_grid(cfg, range(a.seeds), grid, POLICIES, a.processes, cache_dir=ROOT / "results/.runs")
     base = df[df.param == "base"]
     base_value = {"drones per nest (+/-)": 0, "battery packs per nest (+/-)": 0, "chargers per nest (+/-)": 0,
                   "demand multiplier": 1.0, "battery reserve fraction": 0.20, "mean wind multiplier": 1.0}

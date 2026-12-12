@@ -2,8 +2,11 @@
 sensitivity sweeps."""
 from __future__ import annotations
 
-from concurrent.futures import ProcessPoolExecutor
+import hashlib
+import json
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import replace
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -30,8 +33,8 @@ POLICIES: dict[str, Callable[[], object]] = {
 }
 
 
-def _one_day(args) -> list[dict]:
-    cfg, seed, overrides, policy_names, tag = args
+def _one_run(args) -> dict:
+    cfg, seed, overrides, name = args
     scn = make_scenario(cfg, seed=seed, demand_scale=overrides.get("demand_scale", 1.0),
                         wind_scale=overrides.get("wind_scale", 1.0),
                         disruptions=overrides.get("disruptions", True))
@@ -45,21 +48,60 @@ def _one_day(args) -> list[dict]:
         scn = replace(scn, disruptions=replace(scn.disruptions, **overrides["abort_model"]))
     if "wind_margin_ms" in overrides:
         scn = replace(scn, wind_margin_ms=overrides["wind_margin_ms"])
-    rows = []
-    for name in policy_names:
-        k = kpis(simulate(scn, POLICIES[name]()))
-        k["policy"] = name
-        k.update(tag)
-        rows.append(k)
-    return rows
+    k = kpis(simulate(scn, POLICIES[name]()))
+    return {m: (v.item() if hasattr(v, "item") else v) for m, v in k.items()}
 
 
-def run_grid(cfg: dict, seeds, overrides_list: list[tuple[dict, dict]], policy_names, processes: int = 4) -> pd.DataFrame:
+def code_version() -> str:
+    """Hash of the simulator, policy and experiment source. It is part of every
+    cache key (here and in the dashboard), so a code change can never serve
+    stale results: old entries simply stop matching."""
+    h = hashlib.sha1()
+    for f in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        h.update(f.name.encode())
+        h.update(f.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:12]
+
+
+def _cache_file(cache_dir: Path, cfg: dict, seed: int, overrides: dict, name: str) -> Path:
+    key = json.dumps([cfg, seed, overrides, name, code_version()], sort_keys=True, default=str)
+    return cache_dir / f"{hashlib.sha256(key.encode()).hexdigest()[:24]}.json"
+
+
+def run_grid(cfg: dict, seeds, overrides_list: list[tuple[dict, dict]], policy_names, processes: int = 4,
+             cache_dir: Path | None = None) -> pd.DataFrame:
     """overrides_list: [(overrides, tag_columns), ...]; every combination is
-    run on the same seeds (common random numbers across policies and settings)."""
-    jobs = [(cfg, s, ov, list(policy_names), tag) for ov, tag in overrides_list for s in seeds]
+    run on the same seeds (common random numbers across policies and settings).
+
+    With cache_dir, each (setting, seed, policy) run is saved as it finishes
+    and reused on the next call with the same config and code, so a long
+    experiment that is interrupted resumes where it stopped, and scripts that
+    share runs (sensitivity base case, overload check) don't repeat them."""
+    jobs = [(cfg, s, ov, name, tag) for ov, tag in overrides_list for s in seeds for name in policy_names]
+    results: dict[int, dict] = {}
+    pending = []
+    for i, (c, s, ov, name, _) in enumerate(jobs):
+        f = _cache_file(cache_dir, c, s, ov, name) if cache_dir else None
+        if f is not None and f.exists():
+            results[i] = json.loads(f.read_text())
+        else:
+            pending.append(i)
+    if cache_dir:
+        cache_dir.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(processes) as ex:
-        rows = [r for rs in ex.map(_one_day, jobs) for r in rs]
+        futures = {ex.submit(_one_run, jobs[i][:4]): i for i in pending}
+        for fut in as_completed(futures):
+            i = futures[fut]
+            results[i] = fut.result()
+            if cache_dir:
+                c, s, ov, name, _ = jobs[i]
+                f = _cache_file(cache_dir, c, s, ov, name)
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(results[i]))
+                tmp.replace(f)
+    rows = []
+    for i, (_, s, _, name, tag) in enumerate(jobs):
+        rows.append({**results[i], "policy": name, **tag})
     return pd.DataFrame(rows)
 
 

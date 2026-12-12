@@ -9,3 +9,4 @@ results/*.parquet
 # CMU ALFA raw topics (downloaded by `make alfa-data`, CC BY 4.0); only derived results are committed
 data/
 app/cache/
+results/.runs/

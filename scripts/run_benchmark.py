@@ -6,10 +6,12 @@ import argparse
 import time
 from pathlib import Path
 
-from dronedispatch.experiments import POLICIES, run_grid
+from dronedispatch.experiments import run_grid
 from dronedispatch.scenario import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
+BENCHMARK = ["FIFO", "Priority", "Priority+Protect1", "Priority + nearest nest", "CP-SAT rolling",
+             "CP-SAT rolling+Protect1", "CP-SAT rolling+Protect2"]
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -20,7 +22,8 @@ if __name__ == "__main__":
     a = ap.parse_args()
     cfg = load_config(a.config)
     t0 = time.time()
-    df = run_grid(cfg, range(a.seeds), [({}, {})], POLICIES.keys(), a.processes)
+    df = run_grid(cfg, range(a.seeds), [({}, {})], BENCHMARK, a.processes,
+                  cache_dir=ROOT / "results/.runs")
     out = Path(a.out)
     out.parent.mkdir(exist_ok=True)
     df.to_csv(out, index=False)

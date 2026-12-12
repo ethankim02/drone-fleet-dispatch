@@ -94,6 +94,7 @@ class DayResult:
     solver_calls: int = 0
     solver_time_s: float = 0.0
     solver_failures: int = 0
+    solver_wall_cap_hits: int = 0
 
 
 class Simulator:
@@ -122,6 +123,7 @@ class Simulator:
         self.solver_calls = 0
         self.solver_time_s = 0.0
         self.solver_failures = 0
+        self.solver_wall_cap_hits = 0
         self._attempts: dict[int, int] = {}
 
     # ------------------------------------------------------------------ events
@@ -269,7 +271,8 @@ class Simulator:
         for rid in list(self.pending):
             self.outcome[rid] = "missed"
         return DayResult(scn, self.policy.name, self.sorties, self.outcome, self.deliver_time, self.events,
-                         self.solver_calls, self.solver_time_s, self.solver_failures)
+                         self.solver_calls, self.solver_time_s, self.solver_failures,
+                         self.solver_wall_cap_hits)
 
     def _handle(self, kind: str, payload) -> None:
         scn = self.scn

@@ -24,7 +24,7 @@ overload:       ## does 4x the solver budget close the gap at 1.4x demand?
 	$(PY) scripts/run_overload.py --seeds 6
 
 alfa-data:      ## CMU ALFA processed.zip (272 MB, MD5-checked); keeps 9 CSV topics in data/alfa (~12 MB)
-	$(PY) scripts/download_alfa.py
+	[ -d data/alfa ] || $(PY) scripts/download_alfa.py
 
 alfa:           ## real-flight checks against ALFA: results/alfa_*.csv, docs/figures/alfa_checks.png
 	$(PY) scripts/run_alfa.py
@@ -32,7 +32,7 @@ alfa:           ## real-flight checks against ALFA: results/alfa_*.csv, docs/fig
 engine-out:     ## abort model with propulsion losses (ALFA glide ratio), 30 days x 3 policies
 	$(PY) scripts/run_engine_out.py --seeds 30
 
-wind-shift:     ## in-flight wind change sized from ALFA (needs make alfa), 30 days x 3 policies
+wind-shift:     ## in-flight wind change sized from ALFA (reads results/alfa_summary.json), 30 days x 3 policies
 	$(PY) scripts/run_wind_shift.py --seeds 30
 
 figures:
@@ -41,7 +41,7 @@ figures:
 dashboard-cache: ## precompute the dashboard's default view
 	$(PY) scripts/precompute_dashboard.py
 
-results: benchmark clean-days sensitivity overload engine-out alfa wind-shift figures dashboard-cache
+results: benchmark clean-days sensitivity overload engine-out alfa-data alfa wind-shift figures dashboard-cache
 
 app:
 	streamlit run app/streamlit_app.py

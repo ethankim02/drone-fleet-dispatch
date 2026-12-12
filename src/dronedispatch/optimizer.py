@@ -27,8 +27,8 @@ Objective (lexicographic through weights):
     maximise  sum_r  w_r * SERVE_BONUS * served_r  -  sum_r w_r * wait_r
 where wait_r is minutes from request release to delivery. Because every
 feasible wait is shorter than SERVE_BONUS minutes, serving one more request of
-a class always beats any amount of waiting, and a STAT (w=10) outranks ten
-ROUTINE (w=1) requests.
+a class always beats any amount of waiting, and one STAT (w=10) is worth as
+much as ten ROUTINE (w=1) requests.
 """
 from __future__ import annotations
 

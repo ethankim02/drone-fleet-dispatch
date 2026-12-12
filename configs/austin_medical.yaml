@@ -58,6 +58,20 @@ disruptions:
   abort_repair_min: [60, 120]
   charger_fault_prob: 0.15   # per nest per day
   charger_fault_min: [90, 240]
+  # Opt-in (0 = every abort flies home, the benchmark's assumption): share of
+  # aborts that are propulsion losses. Beyond glide range (glide_ratio x
+  # cruise_agl_m) the aircraft lands off-site and is out for the day with its
+  # pack. Glide ratio and sink rate: CMU ALFA engine-out flights (make alfa).
+  abort_engine_frac: 0.0
+  glide_ratio: 7.4
+  cruise_agl_m: 120
+  glide_sink_ms: 1.9
+  # Opt-in (empty = the wind of the takeoff hour holds for the whole sortie,
+  # the benchmark's assumption): quantile table, m/s, of how much the wind
+  # vector changes by the drop point; the return leg flies in the changed
+  # wind. scripts/run_wind_shift.py fills it from CMU ALFA (change over 90 s).
+  wind_shift_quantiles_ms: []
+  wind_shift_scale: 1.0
 
 planning:
   wind_margin_ms: 2.0        # planner adds this to forecast wind speed

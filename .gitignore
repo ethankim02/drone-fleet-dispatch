@@ -6,3 +6,5 @@ __pycache__/
 .ipynb_checkpoints/
 .DS_Store
 results/*.parquet
+# CMU ALFA raw topics (downloaded by `make alfa-data`, CC BY 4.0); only derived results are committed
+data/

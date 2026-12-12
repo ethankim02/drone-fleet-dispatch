@@ -1,9 +1,11 @@
 """Render the README figures from results/*.csv (and one simulated day).
 
-    python scripts/make_figures.py
+    python scripts/make_figures.py               # every figure
+    python scripts/make_figures.py disruptions   # only the opt-in disruption sweeps
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -208,8 +210,60 @@ def schedule_example(cfg, seed=None):
     plt.close(fig)
 
 
+def _sweep_effects(df, param, values):
+    """Paired change in weighted service (pts) vs the same days with the
+    disruption off, per policy: {policy: [(mean, ci), ...]} in `values` order."""
+    out = {}
+    for p in [q for q in POLICY_ORDER if q in set(df.policy)]:
+        base = df[(df.param == param) & (df.value == 0) & (df.policy == p)].set_index("seed").weighted_service
+        out[p] = [mean_ci((df[(df.param == param) & (df.value == v) & (df.policy == p)]
+                           .set_index("seed").weighted_service - base) * 100) for v in values]
+    return out
+
+
+def disruption_sweeps():
+    """The two opt-in disruption models calibrated on CMU ALFA: paired effect
+    on weighted service of propulsion-loss aborts and of in-flight wind change."""
+    eo, ws = pd.read_csv(RES / "engine_out.csv"), pd.read_csv(RES / "wind_shift.csv")
+    p1, p2 = list(dict.fromkeys(eo.param))
+    panels = [
+        ("Propulsion-loss aborts (aircraft down beyond 0.9 km glide)",
+         [_sweep_effects(eo, p1, [0.5, 1.0]), _sweep_effects(eo, p2, [1.0])],
+         ["50% of aborts\n(1.5% abort rate)", "100% of aborts\n(1.5% abort rate)", "100% of aborts\n(4.5% abort rate)"]),
+        ("In-flight wind change (ALFA 90-s change distribution x scale)",
+         [_sweep_effects(ws, ws.param.iloc[0], [1.0, 2.0, 3.0])],
+         ["1x ALFA", "2x ALFA", "3x ALFA"]),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), sharey=True)
+    for ax, (title, parts, labels) in zip(axes, panels):
+        eff = {p: [e for part in parts for e in part[p]] for p in parts[0]}
+        n, x = len(eff), np.arange(len(labels))
+        width = 0.8 / n
+        for i, (p, vals) in enumerate(eff.items()):
+            pos = x - 0.4 + width * (i + 0.5)
+            ax.bar(pos, [v[0] for v in vals], width * 0.9, color=POLICY_HEX[p], edgecolor="white",
+                   label=POLICY_LABEL.get(p, p).replace("\n", " "))
+            ax.errorbar(pos, [v[0] for v in vals], yerr=[v[1] for v in vals], fmt="none",
+                        ecolor=TEXT, elinewidth=1, capsize=2)
+        ax.axhline(0, color=MUTED, linewidth=1)
+        ax.set_xticks(x, labels)
+        ax.set_title(title, loc="left", color=TEXT, fontsize=10)
+    axes[0].set_ylabel("Change in priority-weighted service\nvs disruption off (pts)")
+    axes[0].legend(loc="lower left", fontsize=9)
+    fig.suptitle(f"Opt-in disruption models calibrated on CMU ALFA: paired change over the same "
+                 f"{eo.seed.nunique()} benchmark days, mean and 95% CI", x=0.01, ha="left", color=TEXT)
+    fig.tight_layout()
+    fig.savefig(FIG / "disruption_sweeps.png")
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     FIG.mkdir(parents=True, exist_ok=True)
+    if sys.argv[1:] == ["disruptions"]:
+        disruption_sweeps()
+        raise SystemExit
+    if (RES / "engine_out.csv").exists() and (RES / "wind_shift.csv").exists():
+        disruption_sweeps()
     cfg = load_config(ROOT / "configs/austin_medical.yaml")
     network_map(cfg)
     schedule_example(cfg)

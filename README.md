@@ -19,6 +19,8 @@ ROUTINE throughput and when one nest loses aircraft mid-day. It falls behind
 when every nest starts short of capacity, significantly only at 1.4x demand,
 where the one-line rule wins all six test days.
 
+![On-time delivery by dispatch policy over 30 simulated days](docs/figures/policy_comparison.png)
+
 ## What I found
 
 1. **The greedy "STAT first" rule loses because of where it flies from, not
@@ -100,8 +102,6 @@ column counts days on the *on-time* metric):
 This project reports a few dozen such intervals, so a 95% interval that only
 just clears zero should be read as suggestive, not settled. The headline
 differences above clear it by a wide margin.
-
-![policy comparison](docs/figures/policy_comparison.png)
 
 ## More results
 
